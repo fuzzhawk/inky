@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>inky flasher · X4 Pro</title>
+<style>
+  :root { --ink:#151515; --paper:#f5f3ed; --card:#fff; --line:#dcd8cc; --mute:#6d685d; --warn:#9a3b00; --ok:#1d6b35; }
+  * { box-sizing:border-box } body { margin:0; font:15px/1.5 -apple-system,system-ui,sans-serif; background:var(--paper); color:var(--ink) }
+  header { padding:22px 28px 6px } h1 { margin:0; font-size:24px } header p { margin:4px 0 0; color:var(--mute) }
+  main { display:grid; grid-template-columns:minmax(320px,420px) 1fr; gap:16px; padding:16px 28px 40px }
+  @media (max-width:900px) { main { grid-template-columns:1fr } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:16px }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 10px }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1.5px solid var(--ink); background:#fff; cursor:pointer; margin:3px 4px 3px 0 }
+  button.primary { background:var(--ink); color:#fff } button:disabled { opacity:.35; cursor:default }
+  button.danger { border-color:var(--warn); color:var(--warn) }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0 } dt { color:var(--mute) } dd { margin:0; font-variant-numeric:tabular-nums }
+  progress { width:100%; height:10px } .muted { color:var(--mute); font-size:13px } .warn { color:var(--warn) } .ok { color:var(--ok) }
+  select, input[type=number], input[type=text] { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px }
+  input[type=number] { width:64px }
+  #log, #mon { font:12px/1.45 ui-monospace,Menlo,monospace; background:#faf9f6; border:1px solid var(--line); border-radius:8px; padding:8px; height:240px; overflow:auto; white-space:pre-wrap; margin:0 }
+  .gpio { display:grid; grid-template-columns:repeat(auto-fill,minmax(54px,1fr)); gap:4px }
+  .pin { border:1px solid var(--line); border-radius:6px; padding:3px 0; text-align:center; font-size:12px; transition:background .6s }
+  .pin b { display:block; font-size:14px } .pin.hi { background:#eee } .pin.flash { background:#ffd76a; transition:none }
+  table { border-collapse:collapse; width:100% } td, th { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); font-size:13px; font-variant-numeric:tabular-nums }
+  .tabs button.on { background:var(--ink); color:#fff } .hide { display:none }
+  #unsupported { background:#fff3e6; border:1px solid #f0c9a0; padding:12px 16px; border-radius:10px; margin:12px 28px 0 }
+</style></head>
+<body>
+<header><h1>inky flasher</h1><p>Back up, flash and probe the Xteink X4 Pro from the browser over USB. Needs Chrome or Edge (Web Serial).</p></header>
+<div id="unsupported" class="hide"><b>This browser has no Web Serial.</b> Use Chrome or Edge 89+ on macOS, Windows or Linux. On macOS 10.15, Chrome 128 is the last version that installs and works.</div>
+<main>
+<div>
+  <section class="card">
+    <h2>1 · Connect</h2>
+    <p class="muted">Plug the X4 Pro in with a USB-C <i>data</i> cable. Click Connect and pick the “USB JTAG/serial debug unit” (or the port named for Espressif). If it won’t connect, power the device off, hold the button that enters download mode while plugging in, then try again.</p>
+    <button class="primary" id="bConnect">Connect</button><button id="bDisconnect" disabled>Disconnect</button>
+    <dl id="chip" style="margin-top:10px"></dl>
+  </section>
+  <section class="card">
+    <h2>2 · Back up stock firmware</h2>
+    <p class="muted">Reads the entire flash and saves it as a .bin file. Keep it: flashing it back at address 0x0 restores the device exactly. 16 MB takes a few minutes.</p>
+    <button id="bBackup" disabled>Back up full flash</button>
+  </section>
+  <section class="card">
+    <h2>3 · Flash</h2>
+    <select id="image" style="width:100%"></select>
+    <div id="localPick" class="hide" style="margin-top:8px"><input type="file" id="file" accept=".bin"></div>
+    <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="eraseAll"> Erase the whole flash first (also wipes settings stored in flash; the SD card is untouched)</label>
+    <button class="primary" id="bFlash" disabled style="margin-top:8px">Flash</button>
+    <button class="danger" id="bErase" disabled>Erase flash</button>
+  </section>
+  <section class="card">
+    <h2>Progress</h2>
+    <div id="phase" class="muted">Idle</div><progress id="prog" value="0" max="1"></progress>
+    <pre id="log"></pre>
+  </section>
+</div>
+<div>
+  <section class="card">
+    <h2>4 · Monitor &amp; probe</h2>
+    <p class="muted"><a href="android/inky-companion.apk">Download the Android companion app (APK)</a></p><p class="muted">Opens the serial port at 115200 baud and shows what the running firmware prints. With the <b>probe</b> firmware flashed, press each button on the device and watch which pin or ADC voltage changes. Use the tests below to find the touch chip, front light and display wiring.</p>
+    <button class="primary" id="bMon">Open monitor</button><button id="bMonStop" disabled>Close</button>
+    <span id="monState" class="muted"></span>
+    <div class="tabs" style="margin-top:10px"><button data-t="pins" class="on">Pins</button><button data-t="tests">Tests</button><button data-t="raw">Raw</button></div>
+    <div data-p="pins">
+      <dl id="pinfo" style="margin:10px 0"></dl>
+      <h2>Digital levels (yellow = just changed)</h2><div class="gpio" id="gpio"></div>
+      <h2 style="margin-top:14px">ADC (mV) · button ladders show up here</h2><table id="adc"></table>
+      <h2 style="margin-top:14px">Events</h2><table id="events"><tr><th>time</th><th>pin</th><th>change</th></tr></table>
+    </div>
+    <div data-p="tests" class="hide">
+      <p><button id="tInfo">Chip info</button><button id="tSnap">Snapshot</button><button id="tI2c">I²C scan all pin pairs</button></p>
+      <table id="i2c"><tr><th>SDA</th><th>SCL</th><th>addresses</th><th>likely</th></tr></table>
+      <h2 style="margin-top:14px">Front light hunt</h2>
+      <p>Pin <input type="number" id="pwmPin" value="38"> duty <input type="range" id="pwmDuty" min="0" max="1023" value="0" style="vertical-align:middle"> <span id="pwmVal">0</span>
+        <button id="pwmOff">Release pin</button></p>
+      <p class="muted">Drives one GPIO with 20 kHz PWM. If the front light glows, you found an LED string (warm or cool).</p>
+      <h2 style="margin-top:14px">Display test (SSD1677, 800×480)</h2>
+      <p>SCK <input type="number" id="eSck"> MOSI <input type="number" id="eMosi"> CS <input type="number" id="eCs"><br>DC <input type="number" id="eDc"> RST <input type="number" id="eRst"> BUSY <input type="number" id="eBusy">
+        <button id="eWhite">Fill white</button><button id="eBlack">Fill black</button></p>
+      <pre id="epd" class="muted" style="white-space:pre-wrap"></pre>
+      <h2 style="margin-top:14px">Command</h2><input type="text" id="cmd" style="width:70%" placeholder="e.g. out 12 1"><button id="cmdSend">Send</button>
+    </div>
+    <div data-p="raw" class="hide"><pre id="mon"></pre></div>
+  </section>
+</div>
+</main>
+<script type="module" src="app.js"></script>
+</body></html>

@@ -64,3 +64,19 @@ Open `android/` in Android Studio (AGP 8.5, minSdk 26) and run it. The device an
 - A JS app runtime (Moddable or mquickjs). Apps are native C++ for now; the `os`/`Canvas` API was shaped so a binding layer can map onto it.
 - Hyphenation, italics, images inside EPUBs, CJK fonts.
 - A TLS certificate bundle (feeds currently use `setInsecure`).
+
+## Browser flasher (no Python needed)
+
+`flasher/` is a static page built with [esptool-js](https://github.com/espressif/esptool-js). CI bundles it with the firmware images and the APK.
+It runs in Chrome or Edge via Web Serial. On macOS 10.15, use Chrome ≤ 128.
+
+1. **Connect** reads the chip, PSRAM, MAC and flash size.
+2. **Back up** downloads the full flash as a `.bin` file.
+3. **Flash** writes inky (16 MB or 8 MB, picked by detected flash size), the **probe** firmware, or any local `.bin` at 0x0, e.g. your backup to restore stock.
+4. **Monitor & probe** is a live serial dashboard:
+   - GPIO levels and ADC voltages update as you press buttons.
+   - An I²C scan over all pin pairs guesses chips by address (GT911 touch, PMIC, fuel gauge, …).
+   - A PWM slider hunts for the front-light pins.
+   - An SSD1677 fill test takes candidate display pins.
+
+It is deployed to GitHub Pages from `main`. One-time setup: repo **Settings → Pages → Source: GitHub Actions**. Every run also uploads the site as the `flasher-site` artifact.

@@ -1,0 +1,179 @@
+import { ESPLoader, Transport } from "./esptool.js";
+
+const $ = (id) => document.getElementById(id);
+const VID = 0x303a;                      // Espressif native USB
+const TOUCH_ADDR = { 0x5d: "GT911", 0x14: "GT911 (alt)", 0x38: "FT6x36 / FT5x06", 0x15: "CST816 / CST328", 0x1a: "CST8xx", 0x48: "TMP/ADS or touch", 0x24: "Cypress touch", 0x0e: "?" };
+const OTHER_ADDR = { 0x34: "AXP PMIC", 0x36: "fuel gauge (MAX17048)", 0x55: "BQ27xxx fuel gauge", 0x6b: "BQ25xxx charger", 0x51: "RTC (PCF8563)", 0x68: "RTC / IMU", 0x18: "accelerometer", 0x19: "accelerometer", 0x3c: "OLED?", 0x20: "IO expander", 0x21: "IO expander", 0x40: "LED driver?", 0x60: "LED driver?" };
+
+let port = null, transport = null, loader = null, flashBytes = 0, chipText = "";
+let manifest = [];
+
+if (!("serial" in navigator)) { $("unsupported").classList.remove("hide"); $("bConnect").disabled = true; $("bMon").disabled = true; }
+
+const logEl = $("log");
+const term = { clean() { logEl.textContent = ""; }, writeLine(s) { logEl.textContent += s + "\n"; logEl.scrollTop = 1e9; }, write(s) { logEl.textContent += s; logEl.scrollTop = 1e9; } };
+function phase(t, v = null, max = 1) { $("phase").textContent = t; if (v !== null) { $("prog").max = max; $("prog").value = v; } }
+function busy(b) { for (const id of ["bBackup", "bFlash", "bErase", "bDisconnect"]) $(id).disabled = b || !loader; $("bConnect").disabled = b || !!loader; $("bMon").disabled = b || !!loader; }
+function dl(el, rows) { el.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(""); }
+const fmtMB = (n) => (n / 1048576).toFixed(n % 1048576 ? 2 : 0) + " MB";
+
+async function loadManifest() {
+  try { manifest = await (await fetch("firmware/manifest.json", { cache: "no-store" })).json(); } catch { manifest = []; }
+  const sel = $("image"); sel.innerHTML = "";
+  for (const m of manifest) sel.add(new Option(`${m.name}  (${m.version})`, m.id));
+  sel.add(new Option("Local file at 0x0 (e.g. restore your backup)…", "local"));
+  sel.onchange = () => $("localPick").classList.toggle("hide", sel.value !== "local");
+  sel.onchange();
+}
+loadManifest();
+
+$("bConnect").onclick = async () => {
+  try {
+    port = await navigator.serial.requestPort({});
+    transport = new Transport(port, false);
+    loader = new ESPLoader({ transport, baudrate: 921600, romBaudrate: 115200, terminal: term });
+    busy(true); phase("Connecting…");
+    chipText = await loader.main();
+    const desc = await loader.chip.getChipDescription(loader);
+    const feats = await loader.chip.getChipFeatures(loader);
+    const mac = await loader.chip.readMac(loader);
+    const xtal = await loader.chip.getCrystalFreq(loader);
+    const sizeStr = await loader.detectFlashSize();           // e.g. "16MB"
+    flashBytes = parseInt(sizeStr) * 1048576 || 0;
+    const id = await loader.readFlashId();
+    const psram = feats.find((f) => /PSRAM/i.test(f)) || "none reported";
+    dl($("chip"), [["Chip", desc], ["Features", feats.join(", ")], ["PSRAM", psram], ["Crystal", xtal + " MHz"], ["MAC", mac],
+      ["Flash", `${sizeStr || "?"} (JEDEC id 0x${id.toString(16)})`]]);
+    if (!/ESP32-S3/i.test(desc)) term.writeLine("WARNING: this is not an ESP32-S3. Is this really an X4 Pro?");
+    const auto = manifest.find((m) => m.firmware && m.flashSize === sizeStr);
+    if (auto) $("image").value = auto.id;
+    phase("Connected"); loader && busy(false);
+  } catch (e) { term.writeLine("Connect failed: " + e.message); phase("Not connected"); await cleanup(); busy(false); }
+};
+async function cleanup() { try { await transport?.disconnect(); } catch {} loader = null; transport = null; dl($("chip"), []); }
+$("bDisconnect").onclick = async () => { await cleanup(); busy(false); phase("Disconnected"); };
+
+$("bBackup").onclick = async () => {
+  if (!flashBytes) return term.writeLine("Unknown flash size; cannot back up.");
+  busy(true); const t0 = performance.now();
+  try {
+    const data = await loader.readFlash(0, flashBytes, (_p, got, total) => phase(`Reading flash ${fmtMB(got)} / ${fmtMB(total)}`, got, total));
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data))).map((b) => b.toString(16).padStart(2, "0")).join("");
+    const mac = ($("chip").textContent.match(/([0-9a-f]{2}:){5}[0-9a-f]{2}/i) || ["x4pro"])[0].replace(/:/g, "");
+    const name = `x4pro-backup-${mac}-${new Date().toISOString().slice(0, 10)}.bin`;
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data])); a.download = name; a.click();
+    term.writeLine(`Backup saved as ${name}\nSHA-256 ${hash}\n(${((performance.now() - t0) / 1000).toFixed(0)} s)`); phase("Backup done", 1, 1);
+  } catch (e) { term.writeLine("Backup failed: " + e.message); phase("Backup failed"); }
+  busy(false);
+};
+
+async function getImage() {
+  const sel = $("image").value;
+  if (sel === "local") { const f = $("file").files[0]; if (!f) throw new Error("Choose a .bin file first"); return { name: f.name, data: new Uint8Array(await f.arrayBuffer()) }; }
+  const m = manifest.find((x) => x.id === sel);
+  if (m.flashSize && flashBytes && parseInt(m.flashSize) * 1048576 > flashBytes) throw new Error(`${m.name} needs ${m.flashSize} flash but this device has ${fmtMB(flashBytes)}`);
+  phase(`Downloading ${m.file}…`);
+  const r = await fetch("firmware/" + m.file); if (!r.ok) throw new Error("download failed: " + r.status);
+  return { name: m.name, data: new Uint8Array(await r.arrayBuffer()) };
+}
+$("bFlash").onclick = async () => {
+  busy(true);
+  try {
+    const img = await getImage();
+    if (flashBytes && img.data.length > flashBytes) throw new Error("image is larger than the flash");
+    if (!confirm(`Write ${img.name} (${fmtMB(img.data.length)}) to the device at 0x0?${$("eraseAll").checked ? "\nThe whole flash will be erased first." : ""}\n\nHave you saved a backup of the stock firmware?`)) { busy(false); return; }
+    await loader.writeFlash({ fileArray: [{ data: img.data, address: 0 }], flashMode: "keep", flashFreq: "keep", flashSize: "keep",
+      eraseAll: $("eraseAll").checked, compress: true, reportProgress: (_i, w, t) => phase(`Writing ${fmtMB(w)} / ${fmtMB(t)}`, w, t) });
+    phase("Verified. Rebooting…", 1, 1);
+    await loader.after("hard_reset");
+    await cleanup(); term.writeLine("Done. Click “Open monitor” to see the firmware's output.");
+    phase("Flashed ✓");
+  } catch (e) { term.writeLine("Flash failed: " + e.message); phase("Flash failed"); }
+  busy(false);
+};
+$("bErase").onclick = async () => {
+  if (!confirm("Erase the entire flash? The device will not boot until you flash something.")) return;
+  busy(true); phase("Erasing (can take ~30 s)…");
+  try { await loader.eraseFlash(); phase("Erased", 1, 1); } catch (e) { term.writeLine("Erase failed: " + e.message); }
+  busy(false);
+};
+
+// ---------------- monitor / probe ----------------
+let monPort = null, monReader = null, monStop = false, levels = {}, adc = {};
+const monEl = $("mon");
+function monLine(s) { monEl.textContent += s + "\n"; if (monEl.textContent.length > 200000) monEl.textContent = monEl.textContent.slice(-150000); monEl.scrollTop = 1e9; }
+async function findPort() {
+  for (let i = 0; i < 20; i++) {           // the chip re-enumerates after reset: wait for it
+    const ports = (await navigator.serial.getPorts()).filter((p) => p.getInfo().usbVendorId === VID);
+    if (ports.length) return ports[0];
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return navigator.serial.requestPort({});
+}
+$("bMon").onclick = async () => {
+  try {
+    monPort = await findPort(); await monPort.open({ baudRate: 115200 });
+    try { await monPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
+    $("bMon").disabled = true; $("bMonStop").disabled = false; $("bConnect").disabled = true; $("monState").textContent = "listening";
+    monStop = false; readLoop();
+  } catch (e) { $("monState").textContent = "could not open: " + e.message; }
+};
+$("bMonStop").onclick = async () => { monStop = true; try { await monReader?.cancel(); } catch {} };
+async function readLoop() {
+  const dec = new TextDecoder(); let buf = "";
+  try {
+    while (monPort.readable && !monStop) {
+      monReader = monPort.readable.getReader();
+      try {
+        for (;;) { const { value, done } = await monReader.read(); if (done) break; buf += dec.decode(value, { stream: true });
+          let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).replace(/\r$/, ""); buf = buf.slice(i + 1); handleLine(l); } }
+      } finally { monReader.releaseLock(); }
+    }
+  } catch (e) { monLine("[monitor] " + e.message); }
+  try { await monPort.close(); } catch {}
+  $("bMon").disabled = false; $("bMonStop").disabled = true; $("bConnect").disabled = false; $("monState").textContent = "closed";
+}
+async function send(cmd) {
+  if (!monPort?.writable) return monLine("[open the monitor first]");
+  const w = monPort.writable.getWriter(); await w.write(new TextEncoder().encode(cmd + "\n")); w.releaseLock(); monLine("> " + cmd);
+}
+function handleLine(l) {
+  monLine(l);
+  if (!l.startsWith("{")) return;
+  let m; try { m = JSON.parse(l); } catch { return; }
+  if (m.t === "info") dl($("pinfo"), [["Chip", `${m.chip} rev ${m.rev}, ${m.cores} cores @ ${m.cpuMHz} MHz`], ["Flash", fmtMB(m.flash)], ["PSRAM", `${fmtMB(m.psram)} (${fmtMB(m.psramFree)} free)`], ["MAC", m.mac], ["IDF", m.sdk]]);
+  if (m.t === "gpio") { levels = m.v; adc = m.adc; drawPins(); drawAdc(); }
+  if (m.t === "edge") { levels[m.pin] = m.v; drawPins(m.pin); event(m.ms, "GPIO " + m.pin, m.v ? "→ high" : "→ low"); }
+  if (m.t === "adc") { const was = adc[m.pin]; adc[m.pin] = m.mv; drawAdc(m.pin); event(m.ms, "ADC GPIO " + m.pin, `${was ?? "?"} → ${m.mv} mV`); }
+  if (m.t === "i2c") { const names = m.addr.map((a) => `0x${a.toString(16)}`).join(" ");
+    const guess = m.addr.map((a) => TOUCH_ADDR[a] || OTHER_ADDR[a]).filter(Boolean).join(", ");
+    $("i2c").insertAdjacentHTML("beforeend", `<tr><td>${m.sda}</td><td>${m.scl}</td><td>${names}</td><td>${guess}</td></tr>`); }
+  if (m.t === "epd") $("epd").textContent = `BUSY after reset: ${m.busyAfterReset}\nSW reset: ${m.swResetMs} ms ${m.swResetOk ? "(ok)" : "(timeout)"}\nFull refresh: ${m.refreshMs} ms ${m.refreshOk ? "(ok)" : "(timeout)"}\n` +
+    (m.refreshMs > 500 && m.refreshOk ? "BUSY behaved like a real panel. Look at the screen!" : "BUSY did not look like a panel refresh. Try other pins.");
+}
+function event(ms, what, change) {
+  const t = $("events"); t.rows[0].insertAdjacentHTML("afterend", `<tr><td>${(ms / 1000).toFixed(2)} s</td><td>${what}</td><td>${change}</td></tr>`);
+  while (t.rows.length > 30) t.deleteRow(-1);
+}
+function drawPins(changed) {
+  const g = $("gpio");
+  if (g.children.length !== Object.keys(levels).length) g.innerHTML = Object.keys(levels).map((p) => `<div class="pin" id="p${p}">GPIO<b>${p}</b><span></span></div>`).join("");
+  for (const [p, v] of Object.entries(levels)) { const el = $("p" + p); el.classList.toggle("hi", !!v); el.querySelector("span").textContent = v ? "high" : "low"; }
+  if (changed !== undefined) { const el = $("p" + changed); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 50); }
+}
+function drawAdc(changed) {
+  $("adc").innerHTML = "<tr><th>GPIO</th><th>mV</th><th></th></tr>" + Object.entries(adc).map(([p, v]) =>
+    `<tr${+p === changed ? ' style="background:#ffd76a"' : ""}><td>${p}</td><td>${v}</td><td><div style="height:8px;background:#151515;width:${Math.round(v / 33)}%"></div></td></tr>`).join("");
+}
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("[data-p]").forEach((p) => p.classList.toggle("hide", p.dataset.p !== b.dataset.t));
+}));
+$("tInfo").onclick = () => send("info"); $("tSnap").onclick = () => send("snap");
+$("tI2c").onclick = () => { $("i2c").innerHTML = "<tr><th>SDA</th><th>SCL</th><th>addresses</th><th>likely</th></tr>"; send("i2c"); };
+let pwmT; $("pwmDuty").oninput = () => { $("pwmVal").textContent = $("pwmDuty").value; clearTimeout(pwmT); pwmT = setTimeout(() => send(`pwm ${$("pwmPin").value} ${$("pwmDuty").value}`), 120); };
+$("pwmOff").onclick = () => send(`in ${$("pwmPin").value}`);
+const epd = (black) => send(`epd ${["eSck", "eMosi", "eCs", "eDc", "eRst", "eBusy"].map((i) => $(i).value || -1).join(" ")} ${black}`);
+$("eWhite").onclick = () => epd(0); $("eBlack").onclick = () => epd(1);
+$("cmdSend").onclick = () => { send($("cmd").value); $("cmd").value = ""; };
+$("cmd").onkeydown = (e) => { if (e.key === "Enter") $("cmdSend").click(); };
