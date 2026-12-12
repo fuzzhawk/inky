@@ -1,0 +1,67 @@
+shot 01-launcher.png
+tap 120 170
+realwait 3000
+wait 500
+shot 02-feed.png
+drag 240 700 240 250 300
+wait 600
+shot 03-feed-scrolled.png
+btn back
+tap 360 170
+shot 04-library.png
+tap 240 100
+wait 200
+shot 05-epub.png
+btn right
+btn right
+btn right
+btn right
+shot 06-epub-p5.png
+btn ok
+shot 07-toc.png
+btn back
+btn back
+btn down
+btn ok
+shot 08-fb2.png
+btn back
+btn down
+btn ok
+shot 09-pdf.png
+btn back
+btn back
+btn back
+tap 120 350
+tap 100 300
+tap 300 500
+hold 60 140
+shot 10-mines.png
+btn back
+tap 360 350
+wait 2000
+shot 11-life.png
+btn back
+tap 120 520
+shot 12-lab.png
+tap 200 110
+wait 100
+shot 13-lab-timing.png
+btn back
+tap 200 210
+wait 3000
+shot 14-lab-anim.png
+btn back
+tap 200 300
+shot 15-lab-ghost.png
+btn back
+btn back
+tap 360 520
+tap 200 100
+wait 3000
+shot 16-video.png
+btn back
+btn back
+tap 360 700
+shot 17-settings.png
+btn back
+stats

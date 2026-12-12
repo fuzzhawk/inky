@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>inky</title>
+<style>
+  :root { --ink:#111; --paper:#f6f4ee; --line:#d8d4c8; --mute:#6b675e; }
+  * { box-sizing:border-box } body { margin:0; font:16px/1.45 system-ui,sans-serif; background:var(--paper); color:var(--ink) }
+  header { padding:18px 18px 10px; display:flex; align-items:baseline; gap:10px } h1 { margin:0; font-size:26px } #dev { color:var(--mute); font-size:14px }
+  section { margin:10px 14px; padding:14px; background:#fff; border:1px solid var(--line); border-radius:12px }
+  h2 { margin:0 0 10px; font-size:15px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute) }
+  button { font:inherit; padding:10px 14px; border-radius:10px; border:1.5px solid var(--ink); background:#fff; margin:4px 4px 4px 0 }
+  button.primary { background:var(--ink); color:#fff } input, textarea { font:inherit; width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; margin:4px 0 }
+  .row { display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid var(--line) } .row:last-child { border:0 }
+  .row small { color:var(--mute) } .hide { display:none } #status { margin:0 18px; color:var(--mute); min-height:22px; font-size:14px }
+  .tabs { display:flex; gap:6px; margin:0 14px } .tabs button { flex:1; margin:0 } .tabs button.on { background:var(--ink); color:#fff }
+  pre { white-space:pre-wrap; font-size:12px; max-height:300px; overflow:auto; background:#faf9f5; padding:8px; border-radius:8px }
+</style></head>
+<body>
+<header><h1>inky</h1><span id="dev">not connected</span></header>
+<div id="status"></div>
+
+<section id="connect">
+  <h2>Connect</h2>
+  <div id="found"></div>
+  <button onclick="Native.discover()">Search again</button>
+  <input id="manual" placeholder="or type the device IP, e.g. 192.168.1.40">
+  <button onclick="useHost(document.getElementById('manual').value)">Use this address</button>
+  <p style="color:var(--mute);font-size:14px">On the device open <b>Transfer</b>. First setup with no Wi-Fi: join the phone to the <b>inky-setup</b> network, then use 192.168.4.1.</p>
+</section>
+
+<section id="pair" class="hide">
+  <h2>Pair</h2><p>Enter the 4-digit code shown on the e-ink screen.</p>
+  <input id="code" inputmode="numeric" maxlength="4"><button class="primary" onclick="pair()">Pair</button>
+</section>
+
+<div id="main" class="hide">
+  <div class="tabs"><button data-t="send" class="on">Send</button><button data-t="files">Files</button><button data-t="feeds">Feeds</button><button data-t="device">Device</button></div>
+  <section data-p="send">
+    <h2>Send to inky</h2>
+    <button class="primary" onclick="Native.pick('book')">Book (epub, txt, fb2, html, text PDF)</button>
+    <button onclick="Native.pick('pdf-render')">PDF as page images</button>
+    <button onclick="Native.pick('video')">Video clip (1-bit)</button>
+    <p style="color:var(--mute);font-size:14px">Use “PDF as page images” for scanned, image-heavy or complex PDFs. The phone renders and dithers each page to 480×800, so the device only shows bitmaps. Files shared to inky from other apps are converted automatically.</p>
+  </section>
+  <section data-p="files" class="hide"><h2 id="cwd">books</h2><div id="list"></div><button onclick="ls('books')">Books</button><button onclick="ls('video')">Videos</button></section>
+  <section data-p="feeds" class="hide"><h2>Feed sources</h2><p style="color:var(--mute);font-size:14px">One per line: <code>Name|https://feed.url</code></p>
+    <textarea id="feeds" rows="14"></textarea><button class="primary" onclick="saveFeeds()">Save</button></section>
+  <section data-p="device" class="hide"><h2>Wi-Fi for the device</h2>
+    <input id="ssid" placeholder="network name"><input id="pass" placeholder="password" type="password"><button class="primary" onclick="setWifi()">Save Wi-Fi</button>
+    <h2 style="margin-top:16px">Night light</h2>
+    <label>Brightness <input type="range" min="0" max="100" id="light" onchange="setCfg('light',this.value)"></label>
+    <label>Warmth <input type="range" min="0" max="100" id="warm" onchange="setCfg('warmth',this.value)"></label>
+    <button onclick="setCfg('dark','1')">Dark mode on</button><button onclick="setCfg('dark','0')">off</button>
+    <h2 style="margin-top:16px">Device log</h2><button onclick="api('GET','/api/log','',r=>document.getElementById('log').textContent=r)">Refresh</button><pre id="log"></pre>
+    <button onclick="forget()">Forget this device</button></section>
+</div>
+
+<script>
+let base = localStorage.base || '', token = localStorage.token || '', cwd = 'books';
+const cb = {}; let nid = 1; const $ = id => document.getElementById(id);
+function status(s) { $('status').textContent = s }
+function api(m, path, body, done) { const id = nid++; cb[id] = done; Native.http(id, m, base + path, token, body || '') }
+window.onHttp = (id, code, body) => { const f = cb[id]; delete cb[id];
+  if (code === 401 && token) { token = ''; delete localStorage.token; show(); status('Pairing expired. Pair again.'); return }
+  if (code < 0) { status('Cannot reach device: ' + body); return } f && f(body, code) }
+window.onStatus = s => status(s)
+window.onProgress = s => status(s)
+window.onDevice = (name, host, port) => {
+  const b = document.createElement('button'); b.className = 'primary'; b.textContent = `${name} · ${host}`;
+  b.onclick = () => useHost(host + (port && port != 80 ? ':' + port : '')); $('found').appendChild(b); status('Found ' + name);
+  if (!base) useHost(host + (port && port != 80 ? ':' + port : ''))
+}
+function useHost(h) { if (!h) return; base = 'http://' + h.replace(/^https?:\/\//, ''); localStorage.base = base;
+  api('GET', '/api/info', '', (r, c) => { if (c == 200) { $('dev').textContent = h + ' · ' + JSON.parse(r).battery + '%'; show() } }) }
+function show() { $('connect').classList.toggle('hide', !!(base && token)); $('pair').classList.toggle('hide', !base || !!token); $('main').classList.toggle('hide', !token); if (token) { ls(cwd); loadFeeds() } }
+function pair() { api('POST', '/api/pair', $('code').value.trim(), (r, c) => { if (c == 200) { token = JSON.parse(r).token; localStorage.token = token; status('Paired'); show() } else status('Wrong code') }) }
+function forget() { token = ''; base = ''; delete localStorage.token; delete localStorage.base; show(); Native.discover() }
+window.onFileReady = (local, dest, size) => { status(`Sending ${dest} (${(size / 1048576).toFixed(1)} MB)`); Native.upload(local, base, dest, token) }
+window.onUploaded = (dest, code, body) => { status(code == 200 ? `Sent ${dest}` : `Upload failed: ${body}`); if (code == 200) ls(dest.split('/')[0]) }
+function ls(dir) { cwd = dir; $('cwd').textContent = dir; api('GET', '/api/ls?path=' + encodeURIComponent(dir), '', r => {
+  const L = $('list'); L.innerHTML = ''; const items = JSON.parse(r);
+  if (!items.length) L.innerHTML = '<p style="color:var(--mute)">empty</p>';
+  for (const it of items) { const d = document.createElement('div'); d.className = 'row';
+    const p = dir + '/' + it.name; d.innerHTML = `<span>${it.dir ? '📁 ' : ''}${it.name.replace(/</g,'&lt;')}<br><small>${it.dir ? '' : (it.size / 1024).toFixed(0) + ' KB'}</small></span>`;
+    const o = document.createElement('button'); o.textContent = it.dir ? 'Open' : 'Show on inky'; o.onclick = () => it.dir ? ls(p) : api('POST', '/api/open?path=' + encodeURIComponent(p), '', () => status('Opened on device'));
+    const x = document.createElement('button'); x.textContent = 'Delete'; x.onclick = () => { if (confirm('Delete ' + it.name + '?')) api('DELETE', '/api/file?path=' + encodeURIComponent(p), '', () => ls(dir)) };
+    const s = document.createElement('span'); s.append(o, x); d.append(s); L.append(d) } }) }
+function loadFeeds() { api('GET', '/api/feeds', '', r => $('feeds').value = r) }
+function saveFeeds() { api('PUT', '/api/feeds', $('feeds').value, () => status('Feed list saved')) }
+function setWifi() { api('POST', '/api/wifi', $('ssid').value + '\n' + $('pass').value, () => status('Wi-Fi saved. The device will use it next time it connects.')) }
+function setCfg(k, v) { api('POST', `/api/settings?key=${k}&value=${v}`, '', () => status(k + ' = ' + v)) }
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x == b));
+  document.querySelectorAll('[data-p]').forEach(p => p.classList.toggle('hide', p.dataset.p != b.dataset.t)) })
+if (base) useHost(base.replace('http://', '')); Native.discover(); show()
+</script></body></html>
