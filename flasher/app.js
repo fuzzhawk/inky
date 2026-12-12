@@ -55,8 +55,29 @@ async function cleanup() { try { await transport?.disconnect(); } catch {} loade
 $("bDisconnect").onclick = async () => { await cleanup(); busy(false); phase("Disconnected"); };
 
 // Backup: 64 KB chunks, each verified against the chip's MD5 and retried. Progress survives a reconnect (resume).
-const CHUNK = 0x8000;   // 32 KB: small enough that a stall only costs a moment
+const CHUNK = 0x40000;  // 256 KB per verified read
 let backup = null;   // { mac, size, data: Uint8Array, done: bytes }
+// Our own READ_FLASH loop, matching Python esptool: at most 64 packets in flight (esptool-js asks for 1024, which
+// overruns the native USB link), and it consumes the 16-byte MD5 the stub sends after the data (esptool-js leaves it
+// in the buffer, which desyncs the next command). The MD5 also verifies the chunk.
+async function readChunk(addr, len) {
+  const L = loader, T = L.transport, u32 = (v) => L._intToByteArray(v);
+  let pkt = L._appendArray(u32(addr), u32(len)); pkt = L._appendArray(pkt, u32(0x1000)); pkt = L._appendArray(pkt, u32(64));
+  const res = await L.checkCommand("read flash", L.ESP_READ_FLASH, pkt);
+  if (res != 0) throw new Error("read command rejected: " + res);
+  const out = new Uint8Array(len); let got = 0;
+  while (got < len) {
+    const p = await T.read(3000);
+    if (!(p instanceof Uint8Array) || !p.length) continue;
+    if (got + p.length > len) throw new Error("too much data");
+    out.set(p, got); got += p.length;
+    await T.write(u32(got));                       // ack: bytes received so far
+  }
+  const digest = await T.read(3000);
+  const hex = Array.from(digest).map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (hex !== md5(out)) throw new Error("checksum mismatch");
+  return out;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 $("bBackup").onclick = async () => {
   if (!flashBytes) return term.writeLine("Unknown flash size; cannot back up.");
@@ -70,14 +91,12 @@ $("bBackup").onclick = async () => {
       let ok = false, lastErr;
       for (let attempt = 1; attempt <= 6 && !ok; attempt++) {
         try {
-          const part = await loader.readFlash(addr, len);
-          const want = await loader.flashMd5sum(addr, len);
-          if (md5(part) !== want) throw new Error("checksum mismatch");
+          const part = await readChunk(addr, len);
           backup.data.set(part, addr); ok = true;
         } catch (e) {
           lastErr = e; term.writeLine(`0x${addr.toString(16)}: ${e.message} (try ${attempt}/6)`);
           // let any half-sent packet finish arriving, then throw it away so the next command starts clean
-          for (let k = 0; k < 3; k++) { await sleep(300 * attempt); loader.transport.buffer = new Uint8Array(0); }
+          for (let k = 0; k < 3; k++) { await sleep(150); loader.transport.buffer = new Uint8Array(0); }
           loader.transport.buffer = new Uint8Array(0);
         }
       }
@@ -90,7 +109,7 @@ $("bBackup").onclick = async () => {
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", backup.data))).map((b) => b.toString(16).padStart(2, "0")).join("");
     const name = `x4pro-backup-${mac}-${new Date().toISOString().slice(0, 10)}.bin`;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([backup.data])); a.download = name; a.click();
-    term.writeLine(`Backup saved as ${name}\nevery 32 KB chunk matched the chip's MD5\nMD5     ${whole}\nSHA-256 ${hash}`);
+    term.writeLine(`Backup saved as ${name}\nevery 256 KB chunk matched the chip's MD5\nMD5     ${whole}\nSHA-256 ${hash}`);
     phase("Backup done ✓", 1, 1); backup = null;
   } catch (e) { term.writeLine("Backup paused: " + e.message); phase(`Backup paused at ${fmtMB(backup.done)}`); }
   busy(false);
