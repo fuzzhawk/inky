@@ -4,6 +4,8 @@ Custom firmware for the **Xteink X4 Pro** (ESP32-S3R8, 8 MB PSRAM, 4.3" e-ink wi
 
 > **Status:** the firmware runs in a desktop simulator, and the whole UI tour is scripted and screenshot-tested. **Nobody has built it for or flashed it to real hardware yet.** Pins, the panel's fast waveform and touch mapping are placeholders until bring-up (see [docs/BRINGUP.md](docs/BRINGUP.md)). The Android app has not been compiled yet.
 
+![simulator screenshots](docs/sim-tour.png)
+
 ## Apps
 
 | App | What it does |
