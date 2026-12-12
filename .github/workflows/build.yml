@@ -1,0 +1,61 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+      - run: pip install platformio
+      - run: pio run -e x4pro
+        working-directory: firmware
+      - name: Merge flashable image
+        working-directory: firmware/.pio/build/x4pro
+        run: |
+          python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 merge_bin -o inky-x4pro-merged.bin \
+            --flash_mode dio --flash_size 16MB \
+            0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inky-firmware
+          path: |
+            firmware/.pio/build/x4pro/firmware.bin
+            firmware/.pio/build/x4pro/bootloader.bin
+            firmware/.pio/build/x4pro/partitions.bin
+            firmware/.pio/build/x4pro/inky-x4pro-merged.bin
+
+  simulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg zlib1g-dev
+      - run: pip install pillow
+      - run: firmware/sim/smoke.sh "$PWD/sim-out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: sim-out/*.png
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - run: gradle assembleDebug --no-daemon
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inky-companion-apk
+          path: android/app/build/outputs/apk/debug/*.apk
