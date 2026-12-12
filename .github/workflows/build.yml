@@ -67,6 +67,7 @@ jobs:
       - name: Assemble site
         run: |
           cp flasher/*.html flasher/*.js site/
+          sed -i "s/__V__/${GITHUB_SHA::7}/g" site/index.html site/app.js
           (cd /tmp && npm pack esptool-js@0.7.1 >/dev/null && tar xzf esptool-js-0.7.1.tgz) && cp /tmp/package/bundle.js site/esptool.js
           cp /tmp/package/LICENSE site/esptool-LICENSE.txt
           mv site/android/*.apk site/android/inky-companion.apk

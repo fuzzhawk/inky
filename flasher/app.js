@@ -1,5 +1,5 @@
-import { ESPLoader, Transport } from "./esptool.js";
-import { md5 } from "./md5.js";
+import { ESPLoader, Transport } from "./esptool.js?v=__V__";
+import { md5 } from "./md5.js?v=__V__";
 
 const $ = (id) => document.getElementById(id);
 const VID = 0x303a;                      // Espressif native USB
@@ -55,7 +55,7 @@ async function cleanup() { try { await transport?.disconnect(); } catch {} loade
 $("bDisconnect").onclick = async () => { await cleanup(); busy(false); phase("Disconnected"); };
 
 // Backup: 64 KB chunks, each verified against the chip's MD5 and retried. Progress survives a reconnect (resume).
-const CHUNK = 0x10000;
+const CHUNK = 0x8000;   // 32 KB: small enough that a stall only costs a moment
 let backup = null;   // { mac, size, data: Uint8Array, done: bytes }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 $("bBackup").onclick = async () => {
@@ -68,13 +68,18 @@ $("bBackup").onclick = async () => {
     while (backup.done < backup.size) {
       const addr = backup.done, len = Math.min(CHUNK, backup.size - addr);
       let ok = false, lastErr;
-      for (let attempt = 1; attempt <= 4 && !ok; attempt++) {
+      for (let attempt = 1; attempt <= 6 && !ok; attempt++) {
         try {
           const part = await loader.readFlash(addr, len);
           const want = await loader.flashMd5sum(addr, len);
           if (md5(part) !== want) throw new Error("checksum mismatch");
           backup.data.set(part, addr); ok = true;
-        } catch (e) { lastErr = e; term.writeLine(`0x${addr.toString(16)}: ${e.message} (try ${attempt}/4)`); await sleep(400 * attempt); }
+        } catch (e) {
+          lastErr = e; term.writeLine(`0x${addr.toString(16)}: ${e.message} (try ${attempt}/6)`);
+          // let any half-sent packet finish arriving, then throw it away so the next command starts clean
+          for (let k = 0; k < 3; k++) { await sleep(300 * attempt); loader.transport.buffer = new Uint8Array(0); }
+          loader.transport.buffer = new Uint8Array(0);
+        }
       }
       if (!ok) throw new Error(`${lastErr.message}. Click Disconnect, then Connect, then Back up again: it resumes at ${fmtMB(backup.done)}.`);
       backup.done += len;
@@ -85,7 +90,7 @@ $("bBackup").onclick = async () => {
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", backup.data))).map((b) => b.toString(16).padStart(2, "0")).join("");
     const name = `x4pro-backup-${mac}-${new Date().toISOString().slice(0, 10)}.bin`;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([backup.data])); a.download = name; a.click();
-    term.writeLine(`Backup saved as ${name}\nevery 64 KB chunk matched the chip's MD5\nMD5     ${whole}\nSHA-256 ${hash}`);
+    term.writeLine(`Backup saved as ${name}\nevery 32 KB chunk matched the chip's MD5\nMD5     ${whole}\nSHA-256 ${hash}`);
     phase("Backup done ✓", 1, 1); backup = null;
   } catch (e) { term.writeLine("Backup paused: " + e.message); phase(`Backup paused at ${fmtMB(backup.done)}`); }
   busy(false);
