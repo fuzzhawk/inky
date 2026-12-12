@@ -20,6 +20,7 @@
 #include <deque>
 #include <string.h>
 
+std::string inkyCfg(const char* k);   // main_esp32.cpp
 static LogBuf g_log;
 static SPIClass epdSpi(HSPI);
 static uint8_t g_rot[800 / 8 * 480];      // panel-native buffer (landscape)
@@ -185,7 +186,6 @@ std::string logTail() { return g_log.get(); }
 void prepareThread(size_t stack, int core) { esp_pthread_cfg_t c = esp_pthread_get_default_config(); c.stack_size = stack; c.pin_to_core = core; c.prio = 5; c.inherit_cfg = false; esp_pthread_set_cfg(&c); }
 bool netEnsure() {
   if (wifiUp()) return true;
-  extern std::string inkyCfg(const char*);
   std::string ssid = inkyCfg("ssid"), pass = inkyCfg("pass");
   return !ssid.empty() && wifiConnect(ssid.c_str(), pass.c_str(), 12000);
 }
