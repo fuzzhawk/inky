@@ -264,6 +264,9 @@ listeners.push((m) => {
   if (m.t === "edge" || m.t === "adc") { W.cap.events.push(m); W.cap.lastAt = Date.now(); renderCapture(); }
   if (m.t === "i2c") { W.report.i2c.push(m); renderCapture(); }
   if (m.t === "log" && /I2C scan done/.test(m.msg) && W.cap.kind === "i2c") finishStep();
+  if (m.t === "log" && /touch the key now/.test(m.msg) && W.cap.kind === "touch") { W.cap.text = W.cap.touchNow; renderCapture(); }
+  if (m.t === "touch" && W.cap.kind === "touch") { W.cap.events.push(m); renderCapture(); }
+  if (m.t === "log" && /touch scan done/.test(m.msg) && W.cap.kind === "touch") finishStep();
 });
 function wizStart() {
   if (!W.names.length) return renderIntro();
@@ -273,6 +276,8 @@ function wizStart() {
     W.steps.push({ id: "press", button: n, title: `Press ${n}`, text: `Press and release <b>${esc(n)}</b> once, quickly.${pw ? " <b>Brief press only, never hold the power button.</b>" : ""}`, quiet: 1500 });
     if (!pw) W.steps.push({ id: "hold", button: n, title: `Hold ${n}`, text: `Press and <b>hold ${esc(n)}</b> for about 2 seconds, then let go.`, quiet: 1500 });
   }
+  for (const n of W.names) if (/home|touch key|capacitive/i.test(n))
+    W.steps.push({ id: "touchkey", kind: "touch", button: n, title: `Touch-key scan: ${n}`, text: `Capacitive check. <b>Keep your hands off ${esc(n)}</b> for a moment while the probe measures it untouched…`, touchNow: `<b>Now touch and keep a finger on ${esc(n)}</b> until this step finishes (about 4 s).` });
   W.steps.push({ id: "tap", title: "Tap the screen", text: "Tap the middle of the screen <b>3 times</b>, about a second apart.", quiet: 2500 });
   W.steps.push({ id: "drag", title: "Drag on the screen", text: "Drag one finger slowly from the top of the screen to the bottom.", quiet: 2500 });
   W.steps.push({ id: "i2c", kind: "i2c", title: "I²C scan", text: "Scanning every pin pair for I²C chips (touch controller, battery gauge…). Takes up to a minute. Don't touch anything." });
@@ -283,6 +288,7 @@ function runStep() {
   const st = W.steps[W.i]; if (!st) return finishWizard();
   W.cap = { ...st, events: [], start: Date.now(), lastAt: 0 };
   if (st.kind === "i2c") send("i2c");
+  if (st.kind === "touch") send("touch 4000");
   const token = W.cap; if (st.auto) setTimeout(() => W.cap === token && finishStep(), st.auto);
   renderCapture();
 }
@@ -295,10 +301,10 @@ function finishStep(skipped = false) {
 }
 function renderCapture() {
   const c = W.cap; if (!c) return;
-  const ev = c.events.slice(-8).map((e) => e.t === "edge" ? `GPIO ${e.pin} → ${e.v ? "high" : "low"}` : `ADC GPIO ${e.pin}: ${e.mv} mV`).join("<br>");
+  const ev = c.events.slice(-8).map((e) => e.t === "touch" ? `touch pad GPIO ${e.pin}: base ${e.base}, range ${e.min}–${e.max}` : e.t === "edge" ? `GPIO ${e.pin} → ${e.v ? "high" : "low"}` : `ADC GPIO ${e.pin}: ${e.mv} mV`).join("<br>");
   wiz.innerHTML = `<div class="muted">Step ${W.i + 1} of ${W.steps.length}</div><h3 style="margin:4px 0 6px;font-size:20px">${esc(c.title)}</h3><p>${c.text}</p>
-    <div style="min-height:60px;background:#faf9f6;border:1px solid var(--line);border-radius:8px;padding:8px;font:13px ui-monospace,Menlo,monospace">${ev || (c.kind === "i2c" ? `found so far: ${W.report.i2c.length} pin pair(s)` : "waiting for a change…")}</div>
-    <p>${c.quiet ? '<button class="primary" id="wNext">Done</button><button id="wRetry">Redo</button><button id="wSkip">Nothing changed, skip</button>' : c.kind === "i2c" ? '<button id="wSkip">Skip scan</button>' : ""}</p>`;
+    <div style="min-height:60px;background:#faf9f6;border:1px solid var(--line);border-radius:8px;padding:8px;font:13px ui-monospace,Menlo,monospace">${ev || (c.kind === "touch" ? "scanning touch pads…" : c.kind === "i2c" ? `found so far: ${W.report.i2c.length} pin pair(s)` : "waiting for a change…")}</div>
+    <p>${c.quiet ? '<button class="primary" id="wNext">Done</button><button id="wRetry">Redo</button><button id="wSkip">Nothing changed, skip</button>' : c.kind ? '<button id="wSkip">Skip</button>' : ""}</p>`;
   $("wNext")?.addEventListener("click", () => finishStep());
   $("wRetry")?.addEventListener("click", () => { c.events = []; c.lastAt = 0; renderCapture(); });
   $("wSkip")?.addEventListener("click", () => finishStep(true));
@@ -323,6 +329,8 @@ function analyse(r) {
     if (!b.gpio.length && !b.adc.length) out.notes.push(`${name}: no pin change seen (could be wired to a chip, or the power button is handled by hardware)`);
     out.buttons.push(b);
   }
+  out.touchKeys = r.steps.filter((s) => s.id === "touchkey").map((s) => ({ name: s.button,
+    pads: s.events.filter((e) => e.base > 0 && e.max > e.base * 1.25).map((e) => ({ pin: e.pin, base: e.base, max: e.max, rise: +(e.max / e.base).toFixed(2) })).sort((a, b) => b.rise - a.rise) }));
   const touchEv = r.steps.filter((s) => s.id === "tap" || s.id === "drag").flatMap((s) => s.events).filter((e) => e.t === "edge" && !noisy.has("edge" + e.pin));
   const counts = {}; for (const e of touchEv) counts[e.pin] = (counts[e.pin] || 0) + 1;
   out.touchIrq = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([pin, n]) => ({ pin: +pin, edges: n }));
@@ -338,6 +346,7 @@ function finishWizard() {
   wiz.innerHTML = `<h3 style="margin:0 0 8px;font-size:20px">Done ✓</h3>
     <table><tr><th>Button</th><th>Digital pin</th><th>Analog (ladder)</th></tr>${rows}</table>
     <p><b>Touch interrupt candidates:</b> ${a.touchIrq.map((t) => `GPIO ${t.pin} (${t.edges} edges)`).join(", ") || "none seen"}</p>
+    <p><b>Capacitive keys:</b> ${(a.touchKeys || []).map((k) => `${esc(k.name)}: ${k.pads.map((p) => `GPIO ${p.pin} (×${p.rise})`).join(", ") || "no pad reacted"}`).join("<br>") || "not scanned"}</p>
     <p><b>I²C:</b><br>${i2c}</p>
     ${a.noisyPins.length ? `<p class="muted">Ignored as noisy (changed on their own): ${a.noisyPins.map((x) => x.replace("edge", "GPIO ").replace("adc", "ADC GPIO ")).join(", ")}</p>` : ""}
     ${a.notes.length ? `<p class="muted">${a.notes.map(esc).join("<br>")}</p>` : ""}
@@ -350,7 +359,9 @@ function renderIntro() {
   W.cap = null;
   wiz.innerHTML = `<p>Flash the <b>probe</b> firmware first. Then list your device's buttons in an order you can follow, one per line, describing where each is.</p>
     <textarea id="wizNames" rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px" placeholder="for example:&#10;Power (top edge)&#10;Left side, upper&#10;Left side, lower">${esc(W.names.join("\n"))}</textarea>
-    <p><button class="primary" id="wizGo">Start wizard</button></p>`;
+    <p><button id="wizPreset">Use X4 Pro layout</button> <button class="primary" id="wizGo">Start wizard</button></p>
+    <p class="muted">Leave out the <b>Reset</b> button on the top edge: it reboots the chip. It is handy, though: press it once after flashing the probe so the probe starts.</p>`;
+  $("wizPreset").onclick = () => { $("wizNames").value = "Previous page (left side)\nPower on/off (right side, upper)\nNext page (right side, lower)\nHome (front, below screen)"; };
   $("wizGo").onclick = async () => {
     W.names = $("wizNames").value.split("\n").map((x) => x.trim()).filter(Boolean);
     if (!W.names.length) return alert("List your buttons first, one per line.");
@@ -367,7 +378,7 @@ async function waitForProbe(tries = 0) {
   if (lastInfo && lastSnap) return wizStart();
   wiz.innerHTML = `<h3 style="margin:0 0 8px;font-size:20px">No answer from the probe</h3>
     <p>The device isn't printing anything, so there's nothing to record yet. Usually the chip is still sitting in its USB bootloader after flashing, or the probe was never flashed (the screen gives no clue either way, because the probe doesn't draw on it).</p>
-    <ol><li>Click <b>Restart device</b>, wait 3 seconds, then <b>Try again</b>.</li>
+    <ol><li>Press the <b>Reset</b> button on the device's top edge (or click <b>Restart device</b>), wait 3 seconds, then <b>Try again</b>.</li>
     <li>If that fails, unplug the USB cable, plug it back in, click <b>Close</b> and then <b>Open monitor</b> in the Monitor card, and try again.</li>
     <li>If the Raw tab still stays empty, flash <b>probe: hardware discovery</b> again and check the progress log says “Flashed ✓”.</li></ol>
     <p><button class="primary" id="wRestart">Restart device</button><button id="wTry">Try again</button><button id="wBack">Back</button></p>`;

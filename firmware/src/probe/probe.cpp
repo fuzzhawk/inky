@@ -71,17 +71,37 @@ static void epdTest(int sck, int mosi, int cs, int dc, int rst, int busy, int bl
   Serial.printf("{\"t\":\"epd\",\"busyAfterReset\":%d,\"swResetMs\":%u,\"swResetOk\":%d,\"refreshMs\":%u,\"refreshOk\":%d,\"note\":\"a working panel shows BUSY high for ~1-3 s during refresh\"}\n",
     busyAfterReset, swr, ok1, upd, ok2);
 }
+// Capacitive touch scan (ESP32-S3 touch pads are GPIO1..14). Reports, per pad, the baseline and the range seen.
+static void touchScan(uint32_t ms) {
+  uint32_t base[15] = {0}, lo[15], hi[15];
+  delay(700);   // let the wizard tell the user to keep hands off first
+  for (int p = 1; p <= 14; p++) { if (reserved(p)) continue; uint32_t acc = 0; for (int k = 0; k < 8; k++) acc += touchRead(p); base[p] = lo[p] = hi[p] = acc / 8; }
+  Serial.printf("{\"t\":\"log\",\"msg\":\"touch scan for %u ms: touch the key now\"}\n", ms);
+  delay(600);   // reaction time before measuring
+  uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    for (int p = 1; p <= 14; p++) { if (reserved(p)) continue; uint32_t v = touchRead(p); if (v < lo[p]) lo[p] = v; if (v > hi[p]) hi[p] = v; }
+    delay(20);
+  }
+  for (int p = 1; p <= 14; p++) {
+    if (reserved(p)) continue;
+    Serial.printf("{\"t\":\"touch\",\"pin\":%d,\"base\":%u,\"min\":%u,\"max\":%u}\n", p, base[p], lo[p], hi[p]);
+    pinMode(p, INPUT); adcLast[p] = analogReadMilliVolts(p); levels[p] = digitalRead(p);
+  }
+  Serial.println("{\"t\":\"log\",\"msg\":\"touch scan done\"}");
+}
 static void handle(String l) {
   l.trim(); int a[8] = {0}; int n = 0; String cmd = l; int sp = l.indexOf(' ');
   if (sp > 0) { cmd = l.substring(0, sp); String rest = l.substring(sp + 1); while (rest.length() && n < 8) { rest.trim(); int s = rest.indexOf(' '); a[n++] = (s < 0 ? rest : rest.substring(0, s)).toInt(); if (s < 0) break; rest = rest.substring(s + 1); } }
   if (cmd == "info") info();
   else if (cmd == "snap") snapshot();
   else if (cmd == "i2c") i2cScan();
+  else if (cmd == "touch") touchScan(n >= 1 && a[0] > 0 && a[0] < 20000 ? a[0] : 4000);
   else if (cmd == "pwm" && n >= 2 && !reserved(a[0])) { ledcDetach(a[0]); ledcAttach(a[0], 20000, 10); ledcWrite(a[0], a[1]); Serial.printf("{\"t\":\"log\",\"msg\":\"pwm pin %d duty %d/1023\"}\n", a[0], a[1]); }
   else if (cmd == "out" && n >= 2 && !reserved(a[0])) { pinMode(a[0], OUTPUT); digitalWrite(a[0], a[1]); Serial.printf("{\"t\":\"log\",\"msg\":\"pin %d = %d\"}\n", a[0], a[1]); }
   else if (cmd == "in" && n >= 1 && !reserved(a[0])) { ledcDetach(a[0]); pinMode(a[0], INPUT); Serial.printf("{\"t\":\"log\",\"msg\":\"pin %d input\"}\n", a[0]); }
   else if (cmd == "epd" && n >= 6) { bool bad = false; for (int i = 0; i < 6; i++) bad |= reserved(a[i]); if (bad) Serial.println("{\"t\":\"log\",\"msg\":\"reserved pin in epd test\"}"); else epdTest(a[0], a[1], a[2], a[3], a[4], a[5], n > 6 ? a[6] : 0); }
-  else Serial.println("{\"t\":\"log\",\"msg\":\"commands: info | snap | i2c | pwm PIN DUTY | out PIN 0/1 | in PIN | epd SCK MOSI CS DC RST BUSY [black]\"}");
+  else Serial.println("{\"t\":\"log\",\"msg\":\"commands: info | snap | i2c | touch MS | pwm PIN DUTY | out PIN 0/1 | in PIN | epd SCK MOSI CS DC RST BUSY [black]\"}");
 }
 void setup() {
   Serial.begin(115200); uint32_t t = millis(); while (!Serial && millis() - t < 3000) delay(10);
