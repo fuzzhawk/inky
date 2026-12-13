@@ -22,6 +22,16 @@ jobs:
       - name: Build firmware (16 MB, 8 MB) and probe
         working-directory: firmware
         run: pio run -e x4pro -e x4pro_8mb -e probe
+      - name: Memory report and crash decode
+        working-directory: firmware
+        run: |
+          BIN=$(dirname "$(find ~/.platformio/packages -name 'xtensa-esp32s3-elf-size' -type f | head -1)")
+          for e in x4pro probe; do echo "== sections: $e"; "$BIN/xtensa-esp32s3-elf-size" -A .pio/build/$e/firmware.elf | grep -vE "debug|comment|xt\.|xtensa"; done
+          echo "== largest RAM symbols (x4pro)"
+          "$BIN/xtensa-esp32s3-elf-nm" -S --size-sort -C .pio/build/x4pro/firmware.elf | grep -E " [bBdD] " | tail -30
+          echo "== startup symbols"
+          "$BIN/xtensa-esp32s3-elf-nm" -C .pio/build/x4pro/firmware.elf | grep -E "_heap_start|_bss_end|_data_start|_iram_end|_iram_text_end|_dram0_rtos_reserved" || true
+          if [ -f ../tools/backtrace.txt ]; then echo "== backtrace"; "$BIN/xtensa-esp32s3-elf-addr2line" -pfiaC -e .pio/build/x4pro/firmware.elf $(cat ../tools/backtrace.txt); fi
       - name: Merge flashable images
         run: |
           mkdir -p dist

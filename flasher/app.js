@@ -176,7 +176,8 @@ async function openMonitor() {
   if (monPort?.readable) return true;
   try {
     monPort = await findPort(); await monPort.open({ baudRate: 115200 });
-    try { await monPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
+    // keep DTR low: on the ESP32-S3's built-in USB, DTR high at the moment of a reset means "boot into download mode"
+    try { await monPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
     $("bMon").disabled = true; $("bMonStop").disabled = false; $("bConnect").disabled = true; $("monState").textContent = "listening";
     monStop = false; note("[monitor] opened"); readLoop(); return true;
   } catch (e) { $("monState").textContent = "could not open: " + e.message; return false; }
@@ -184,6 +185,7 @@ async function openMonitor() {
 async function restartDevice() {
   if (!monPort) { if (!(await openMonitor())) return; }
   try {
+    await monPort.setSignals({ dataTerminalReady: false, requestToSend: false }); await new Promise((r) => setTimeout(r, 50));
     await monPort.setSignals({ dataTerminalReady: false, requestToSend: true }); await new Promise((r) => setTimeout(r, 120));
     await monPort.setSignals({ dataTerminalReady: false, requestToSend: false });
     note("[restart signal sent: the port drops for a moment while the chip reboots]");
@@ -222,7 +224,7 @@ async function reconnectMonitor() {
     for (const p of ports) {
       try {
         await p.open({ baudRate: 115200 }); monPort = p;
-        try { await monPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
+        try { await monPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
         note(`[monitor] reconnected after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
         $("bMon").disabled = true; $("bMonStop").disabled = false; $("bConnect").disabled = true; $("monState").textContent = "listening";
         readLoop(); return;
