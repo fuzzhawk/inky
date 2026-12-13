@@ -190,6 +190,11 @@ async function restartDevice() {
   } catch (e) { monLine("[restart failed: " + e.message + "]"); }
 }
 $("bRestart").onclick = restartDevice;
+$("bSaveLog").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([rawLog.map((l) => { const i = l.indexOf(" "); return new Date(+l.slice(0, i)).toISOString().slice(11, 23) + " " + l.slice(i + 1); }).join("\n")], { type: "text/plain" }));
+  a.download = `x4pro-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.txt`; a.click();
+};
 $("bMonStop").onclick = async () => { monStop = true; try { await monReader?.cancel(); } catch {} };
 async function readLoop() {
   const dec = new TextDecoder(); let buf = "";

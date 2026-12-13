@@ -14,6 +14,7 @@
 #include <ESPmDNS.h>
 #include <esp_pthread.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <esp_heap_caps.h>
 #include <time.h>
 #include <sys/time.h>
@@ -32,7 +33,12 @@ static std::deque<RawInput> g_in;
 enum class Ctl { Ssd, Uc };
 static Ctl g_ctl = Ctl::Uc;
 static bool busyNow() { return digitalRead(EPD_BUSY) == (g_ctl == Ctl::Ssd ? HIGH : LOW); }   // SSD: BUSY high; UC: BUSY_N low
-static void epdWait(uint32_t timeout = 10000) { uint32_t t = millis(); delay(1); while (busyNow() && millis() - t < timeout) delay(1); }
+static uint32_t g_lastBusyMs = 0;
+static void epdWait(uint32_t timeout = 10000) {
+  uint32_t t = millis(); delay(1); while (busyNow() && millis() - t < timeout) delay(1);
+  g_lastBusyMs = millis() - t;
+  if (g_lastBusyMs >= timeout) hal::log("epd: BUSY timeout after %u ms (BUSY pin reads %d)", (unsigned)g_lastBusyMs, digitalRead(EPD_BUSY));
+}
 static void epdCmd(uint8_t c) { digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); epdSpi.transfer(c); digitalWrite(EPD_CS, HIGH); }
 static void epdData(const uint8_t* d, size_t n) { digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); epdSpi.writeBytes(d, n); digitalWrite(EPD_CS, HIGH); }
 static void epdData1(uint8_t b) { epdData(&b, 1); }
@@ -103,7 +109,8 @@ static void rotate(const uint8_t* src) {
 }
 namespace hal {
 void displayPush(const uint8_t* buf, Refresh m) {
-  if (g_epdAsleep) { epdInit(); g_haveOld = false; }
+  static int pushes = 0; uint32_t t0 = millis();
+  if (g_epdAsleep) { epdInit(); g_haveOld = false; if (pushes < 3) log("epd: init done in %u ms", (unsigned)(millis() - t0)); }
   rotate(buf);
   if (m != Refresh::Full && !g_haveOld) m = Refresh::Full;
   if (g_ctl == Ctl::Ssd) {
@@ -135,6 +142,7 @@ void displayPush(const uint8_t* buf, Refresh m) {
     ucPlane(0x10, g_rot);                                           // displayed frame becomes "old" for the next update
   }
   g_haveOld = true;
+  if (pushes++ < 20) log("epd: push %d mode %d took %u ms (last BUSY wait %u ms)", pushes, (int)m, (unsigned)(millis() - t0), (unsigned)g_lastBusyMs);
 }
 void displaySleep() {
   if (g_ctl == Ctl::Ssd) { epdCmd(0x10); epdData1(0x01); }
@@ -190,6 +198,7 @@ static void buttonsPoll() {
   else if (pressed(BTN_NEXT)) b = Btn::Down;
   else if (pressed(BTN_PREV)) b = Btn::Up;
   if (b != g_btn) {
+    hal::log("button %d -> %d", (int)g_btn, (int)b);
     RawInput r; r.t = millis();
     if (g_btn != Btn::None) { r.kind = RawInput::BtnUp; r.btn = g_btn; g_in.push_back(r); }
     if (b != Btn::None) { r.kind = RawInput::BtnDown; r.btn = b; g_in.push_back(r); }
@@ -203,9 +212,12 @@ void init() {
   gpio_deep_sleep_hold_dis();
   pinMode(PWR_RAIL, OUTPUT); digitalWrite(PWR_RAIL, HIGH); delay(10);    // peripheral power first
   Serial.begin(115200);
+  { uint32_t t = millis(); while (!Serial && millis() - t < 2000) delay(10); }   // give the monitor a moment to attach
+  log("boot: inky %s, reset reason %d, wake cause %d", __DATE__ " " __TIME__, (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
   pinMode(EPD_CS, OUTPUT); pinMode(EPD_DC, OUTPUT); pinMode(EPD_RST, OUTPUT); pinMode(EPD_BUSY, INPUT);
   digitalWrite(EPD_CS, HIGH);
   epdSpi.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS); epdSpi.beginTransaction(SPISettings(EPD_SPI_HZ, MSBFIRST, SPI_MODE0));
+  log("boot: spi up");
   touchPower();
   Wire.begin(I2C_SDA, I2C_SCL, 400000); Wire.setTimeOut(20);
   { uint8_t t[7]; auto bcd = [](uint8_t v) { return (v >> 4) * 10 + (v & 15); };
@@ -214,7 +226,9 @@ void init() {
       tm.tm_mday = bcd(t[3] & 0x3F); tm.tm_mon = bcd(t[5] & 0x1F) - 1; tm.tm_year = 100 + bcd(t[6]);
       struct timeval tv = {mktime(&tm), 0}; settimeofday(&tv, nullptr);
     } }
+  { uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4); log("boot: i2c up, rtc set, touch %s %c%c%c", ok ? "ok" : "NO ANSWER", id[0], id[1], id[2]); }
   for (int p : {BTN_POWER, BTN_NEXT, BTN_PREV}) if (p >= 0) pinMode(p, INPUT);   // external pull-ups on the board
+  log("boot: buttons power=%d next=%d prev=%d (1 = released)", digitalRead(BTN_POWER), digitalRead(BTN_NEXT), digitalRead(BTN_PREV));
   ledcAttach(FL_WARM_PIN, FL_PWM_HZ, FL_PWM_BITS); ledcAttach(FL_COOL_PIN, FL_PWM_HZ, FL_PWM_BITS);
   ledcWrite(FL_WARM_PIN, 0); ledcWrite(FL_COOL_PIN, 0);
   // SD: power-cycle the slot for each attempt, 1-bit SDMMC
@@ -224,8 +238,9 @@ void init() {
     digitalWrite(SD_PWR, HIGH); delay(50); digitalWrite(SD_PWR, LOW); delay(50);
     sd = SD_MMC.begin("/sd", true, false, SD_KHZ);
   }
-  if (!sd) log("SD mount failed");
+  log(sd ? "boot: SD mounted, %u MB" : "boot: SD mount FAILED", sd ? (unsigned)(SD_MMC.cardSize() >> 20) : 0u);
   g_ctl = epdDetect();   // after the SD mount: reads the optional "epd=ssd|uc" override from settings
+  log("boot: display controller %s (BUSY reads %d)", g_ctl == Ctl::Ssd ? "SSD1677" : "UC81xx", digitalRead(EPD_BUSY));
   log("inky up. display %s, PSRAM %u KB free", g_ctl == Ctl::Ssd ? "SSD1677" : "UC81xx", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 }
 uint32_t millis() { return ::millis(); }
@@ -246,6 +261,7 @@ int batteryPercent() {
   return cached < 0 ? 100 : cached;
 }
 void deepSleep() {
+  log("deep sleep requested");
 #if !BOARD_VERIFIED
   log("deep sleep skipped: board.h not verified (BOARD_VERIFIED 0)"); return;
 #endif
