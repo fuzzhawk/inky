@@ -9,6 +9,11 @@
 #define luaconf_h
 
 #include <limits.h>
+/* inky: some ESP-IDF header combinations hide LLONG_MAX from C++ */
+#if !defined(LLONG_MAX) && defined(__LONG_LONG_MAX__)
+#define LLONG_MAX __LONG_LONG_MAX__
+#define LLONG_MIN (-LLONG_MAX - 1LL)
+#endif
 #include <stddef.h>
 
 
