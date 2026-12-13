@@ -16,6 +16,7 @@
 #include <esp_sleep.h>
 #include <esp_heap_caps.h>
 #include <time.h>
+#include <sys/time.h>
 #include <stdarg.h>
 #include <deque>
 #include <string.h>
@@ -122,8 +123,8 @@ void displayPush(const uint8_t* buf, Refresh m) {
       epdCmd(0x00); ucData({0x17, 0x48});
       epdCmd(0x12); epdWait(15000);
     } else {
-      // differential update over the visible window; Fast pretends the panel is hot (0x5A) for the shortest waveform
-      epdCmd(0x50); epdData1(0xD7); epdCmd(0xE0); epdData1(0x02); epdCmd(0xE5); epdData1(m == Refresh::Fast ? 0x5A : 0x1E);
+      // differential update over the visible window with a fixed "hot" temperature (0x5A), as FreeInk does for fast refresh
+      epdCmd(0x50); epdData1(0xD7); epdCmd(0xE0); epdData1(0x02); epdCmd(0xE5); epdData1(0x5A);
       epdCmd(0x03); epdData1(0x00); epdCmd(0xE1); epdData1(0x02);
       ucPowerOn();
       epdCmd(0x91); epdCmd(0x90); ucData({0x00, 0x00, 0x03, 0x1F, 0x00, 0x78, 0x02, 0x57, 0x01});
@@ -198,7 +199,7 @@ static void buttonsPoll() {
 
 namespace hal {
 void init() {
-  for (int p : {EPD_RST, SD_PWR, TP_PWR}) gpio_hold_dis((gpio_num_t)p);   // released after a deep-sleep wake
+  for (int p : {PWR_RAIL, EPD_RST, SD_PWR, TP_PWR}) gpio_hold_dis((gpio_num_t)p);   // released after a deep-sleep wake
   gpio_deep_sleep_hold_dis();
   pinMode(PWR_RAIL, OUTPUT); digitalWrite(PWR_RAIL, HIGH); delay(10);    // peripheral power first
   Serial.begin(115200);
@@ -207,6 +208,12 @@ void init() {
   epdSpi.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS); epdSpi.beginTransaction(SPISettings(EPD_SPI_HZ, MSBFIRST, SPI_MODE0));
   touchPower();
   Wire.begin(I2C_SDA, I2C_SCL, 400000); Wire.setTimeOut(20);
+  { uint8_t t[7]; auto bcd = [](uint8_t v) { return (v >> 4) * 10 + (v & 15); };
+    if (i2cRead(RTC_ADDR, 0x02, false, t, 7) && !(t[0] & 0x80)) {
+      struct tm tm = {}; tm.tm_sec = bcd(t[0] & 0x7F); tm.tm_min = bcd(t[1] & 0x7F); tm.tm_hour = bcd(t[2] & 0x3F);
+      tm.tm_mday = bcd(t[3] & 0x3F); tm.tm_mon = bcd(t[5] & 0x1F) - 1; tm.tm_year = 100 + bcd(t[6]);
+      struct timeval tv = {mktime(&tm), 0}; settimeofday(&tv, nullptr);
+    } }
   for (int p : {BTN_POWER, BTN_NEXT, BTN_PREV}) if (p >= 0) pinMode(p, INPUT);   // external pull-ups on the board
   ledcAttach(FL_WARM_PIN, FL_PWM_HZ, FL_PWM_BITS); ledcAttach(FL_COOL_PIN, FL_PWM_HZ, FL_PWM_BITS);
   ledcWrite(FL_WARM_PIN, 0); ledcWrite(FL_COOL_PIN, 0);
@@ -245,7 +252,7 @@ void deepSleep() {
   WiFi.mode(WIFI_OFF);
   hal::frontlight(0, 0); displaySleep();
   // keep the panel out of reset; switch the SD and touch rails off (active low) and hold the levels through sleep
-  for (int p : {EPD_RST, SD_PWR, TP_PWR}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); gpio_hold_en((gpio_num_t)p); }
+  for (int p : {PWR_RAIL, EPD_RST, SD_PWR, TP_PWR}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); gpio_hold_en((gpio_num_t)p); }
   gpio_deep_sleep_hold_en();
   esp_sleep_enable_ext0_wakeup((gpio_num_t)BTN_POWER, 0);
   while (digitalRead(BTN_POWER) == LOW) delay(10);

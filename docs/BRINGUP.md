@@ -29,8 +29,9 @@ on the device (touch, Home key, battery gauge, clock, SD, front light, display c
 | Battery gauge | **CW2017** at 0x63: 4337 mV, 100 % on USB (VCELL × 5/16 mV, SOC = reg 0x04) |
 | Clock | **BM8563** at 0x51, running, holds local time |
 | microSD | **1-bit SDMMC** (41/42/40, power 5 low) mounts; stock folders Books/, Fonts/, XTData/, XTCache/, Pushed Books/ |
-| Display | **UC81xx** (BUSY_N idles high, power-on 40 ms, REV 00 00 02). The generic 800x480 UC8179 init drew an inverted image with gate rows interleaved into two halves; switched to the FreeInk X4 Pro init (800x600 window, rows from 120, 0xE1 0x02 gate scan, 1 = white). Panel column 0 = top of the portrait screen. |
-| Front light | GPIO 8/9 LEDC at 50 % did nothing on the first try (pins had been read as analog first); retest drives them digitally, then sweeps other free pins |
+| Display controller | **UC81xx** (BUSY_N idles high, power-on 40 ms, REV 00 00 02). The generic 800x480 UC8179 init drew an inverted image with gate rows interleaved into two halves; switched to the FreeInk X4 Pro init (800x600 window, rows from 120, 0xE1 0x02 gate scan, 1 = white). Panel column 0 = top of the portrait screen. |
+| Front light | **GPIO 8 cool, GPIO 9 warm**, active high; on/off, colour and PWM dimming confirmed (the first try failed only because the probe had used the pins as analog inputs) |
+| Display orientation | FreeInk init draws correctly: panel column 0 = top, panel row 0 = **right** edge in portrait (Home key at the bottom). Full refresh 1.3 s |
 | Idle levels that match the community map | GPIO 1 high (peripheral rail), 2 high (touch power off, active low), 5 high (SD power off, active low), 38/39 high (I²C pull-ups), 10 ≈ 1 V (touch INT), 21 high (charger status), 40–42 low (SD unpowered) |
 | Physical layout | top: microSD, Reset (EN); left: Previous; right: Power (upper), Next (lower); front: Home |
 
