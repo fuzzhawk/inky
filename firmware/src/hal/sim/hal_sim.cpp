@@ -59,6 +59,7 @@ const char* fsRoot() { static std::string r = getenv("INKY_SD") ? getenv("INKY_S
 bool sdMounted() { struct stat st; return !getenv("INKY_NOSD") && stat(fsRoot(), &st) == 0 && S_ISDIR(st.st_mode); }
 bool wifiConnect(const char*, const char*, uint32_t) { g_wifi = true; g_ap = false; return true; }
 bool wifiStartAP(const char*) { g_wifi = true; g_ap = true; return true; }
+bool setClock(time_t) { return true; }   // the simulator uses the host clock
 void wifiOff() { g_wifi = false; g_ap = false; }
 bool wifiUp() { return g_wifi; }
 bool wifiAP() { return g_ap; }

@@ -353,16 +353,25 @@ const char* resetReason() {
 Persist& persist() { return g_persist; }
 const char* fsRoot() { return "/sd"; }
 bool sdMounted() { return g_sd; }
-static void rtcFromNtp() {
-  // after an NTP sync, store the time in the clock chip so it survives power-off
-  uint32_t t0 = ::millis(); while (time(nullptr) < 1700000000 && ::millis() - t0 < 4000) delay(100);
-  time_t now = time(nullptr); if (now < 1700000000) return;
+// store a unix time in the clock chip (BM8563, UTC) so it survives power-off
+static bool rtcStore(time_t now) {
   struct tm tm; gmtime_r(&now, &tm); auto b = [](int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); };
   std::lock_guard<std::recursive_mutex> lk(g_i2c);
   Wire.beginTransmission(RTC_ADDR); Wire.write(0x02);
   Wire.write(b(tm.tm_sec)); Wire.write(b(tm.tm_min)); Wire.write(b(tm.tm_hour)); Wire.write(b(tm.tm_mday)); Wire.write(b(tm.tm_wday));
   Wire.write(b(tm.tm_mon + 1)); Wire.write(b(tm.tm_year % 100));
-  if (Wire.endTransmission() == 0) LOGI("time", "clock set from the network");
+  return Wire.endTransmission() == 0;
+}
+static void rtcFromNtp() {
+  // after an NTP sync, store the time in the clock chip so it survives power-off
+  uint32_t t0 = ::millis(); while (time(nullptr) < 1700000000 && ::millis() - t0 < 4000) delay(100);
+  time_t now = time(nullptr); if (now < 1700000000) return;
+  if (rtcStore(now)) LOGI("time", "clock set from the network");
+}
+bool setClock(time_t t) {
+  if (t < 1700000000) return false;
+  struct timeval tv = {t, 0}; settimeofday(&tv, nullptr);
+  return rtcStore(t);
 }
 bool wifiConnect(const char* ssid, const char* pass, uint32_t timeoutMs) {
   if (WiFi.status() == WL_CONNECTED) return true;
@@ -388,7 +397,7 @@ int httpGet(const std::string& url, std::string& out, size_t maxBytes) {
   if (code > 0) {
     WiFiClient* s = http.getStreamPtr(); int len = http.getSize(); uint8_t b[2048]; uint32_t t = ::millis();
     while (http.connected() && (len < 0 || (int)out.size() < len) && out.size() < maxBytes && ::millis() - t < 20000) {
-      size_t a = s->available(); if (!a) { delay(2); continue; }
+      size_t a = s->available(); if (!a) { delay(2); esp_task_wdt_reset(); continue; }
       int n = s->readBytes(b, a > sizeof b ? sizeof b : a); out.append((char*)b, n);
     }
   }

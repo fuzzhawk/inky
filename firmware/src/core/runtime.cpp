@@ -8,6 +8,7 @@
 #include <deque>
 #include <condition_variable>
 #include <stdlib.h>
+#include <stdio.h>
 #include <time.h>
 
 namespace rt {
@@ -187,9 +188,16 @@ void inject(const std::string& type, int x, int y, const std::string& name) {
   UiEvent e; e.type = type; e.x = x; e.y = y; e.name = name; std::lock_guard<std::mutex> l(g_injMu); g_injected.push_back(e);
 }
 
+// local time: the RTC and the network keep UTC; tz_min (minutes east of UTC, sent by the phone) sets the zone
+void applyTimezone() {
+  int m = settings::getInt("tz_min", 0), a = m < 0 ? -m : m; char tz[24];
+  snprintf(tz, sizeof tz, "UTC%c%d:%02d", m > 0 ? '-' : '+', a / 60, a % 60);   // POSIX TZ signs are reversed
+  setenv("TZ", tz, 1); tzset();
+}
 void init(int crashStreak) {
   g_screen = new Canvas(SCREEN_W, SCREEN_H);
   settings::load();
+  applyTimezone();
   hal::frontlight(settings::getInt("light", 0), settings::getInt("warmth", 70));
   g_lastInput = hal::millis();
   RawInput r; bool prevHeld = false;

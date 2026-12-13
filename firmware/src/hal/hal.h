@@ -2,6 +2,7 @@
 // Hardware abstraction. Implemented by hal/esp32 (X4 Pro) and hal/sim (desktop simulator).
 #include <stdint.h>
 #include <stddef.h>
+#include <time.h>
 #include <string>
 
 constexpr int SCREEN_W = 480;   // portrait
@@ -64,7 +65,8 @@ namespace hal {
   const char* fsRoot();                // SD mount point ("" if not mounted)
   bool sdMounted();
   bool wifiConnect(const char* ssid, const char* pass, uint32_t timeoutMs);
-  bool wifiStartAP(const char* ssid);  // setup mode for the companion app
+  bool wifiStartAP(const char* ssid);  // inky's own network for the companion app
+  bool setClock(time_t unixTime);      // set the system clock and the RTC chip (from the phone)
   void wifiOff();
   bool wifiUp();
   bool wifiAP();

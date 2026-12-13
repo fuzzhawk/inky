@@ -57,7 +57,9 @@
     <p class="dim">On inky, open <b>phone</b> at the bottom of the home page. It joins your Wi-Fi (or makes its own network, <b>inky-setup</b>) and shows an address and a 4-digit code.</p>
     <button class="p" onclick="discover()">Find inky</button>
     <ul class="list" id="found"></ul>
-    <div class="row"><input id="addr" placeholder="address, e.g. 192.168.1.40" inputmode="url"><button onclick="useAddr()" style="flex:0">Use</button></div>
+    <p class="dim">On inky, open <b>☍ phone</b>. Join the Wi-Fi network <b>inky-setup</b> on this phone (if Android says it has no internet, stay connected), then tap <b>inky's own Wi-Fi</b>.</p>
+    <p><button class="p" onclick="choose('http://192.168.4.1')">inky's own Wi-Fi</button></p>
+    <div class="row"><input id="addr" placeholder="or an address, e.g. 192.168.1.40" inputmode="url"><button onclick="useAddr()" style="flex:0">Use</button></div>
     <div id="pairBox" style="display:none">
       <p class="dim">Enter the pairing code shown on the device:</p>
       <div class="row"><input id="code" inputmode="numeric" maxlength="4" placeholder="0000"><button class="p" onclick="pair()" style="flex:0">Pair</button></div>
@@ -70,8 +72,8 @@
     <p style="margin-top:10px"><button onclick="refreshInfo()">Refresh</button><button onclick="forget()">Forget device</button></p>
   </div>
   <div class="card" id="wifiCard" style="display:none">
-    <h2>Home Wi-Fi</h2>
-    <p class="dim">inky joins this network next time you open its Phone link page.</p>
+    <h2>Home Wi-Fi (optional)</h2>
+    <p class="dim">inky normally makes its own network. If you save your home network here, its Phone link page offers "Use … instead", and inky can then download decks by itself.</p>
     <input id="ssid" placeholder="network name"><input id="pass" type="password" placeholder="password">
     <button onclick="saveWifi()">Save on device</button>
   </div>
@@ -81,9 +83,10 @@
 <section id="s-decks">
   <div class="card">
     <h2>This week's decks</h2>
-    <p class="dim" id="feedNote">The deck feed is rebuilt weekly. Sync copies new and changed decks to the device; unchanged decks are skipped.</p>
-    <button class="p" id="syncBtn" onclick="syncDecks()">Sync decks</button><button onclick="loadFeed()">Check feed</button>
+    <p class="dim" id="feedNote">The deck feed is rebuilt weekly. <b>Sync decks</b> downloads new and changed decks to this phone (over mobile data or any internet), then sends them to inky. Without internet it sends what this phone already has. <b>Download only</b> fetches them ahead, e.g. at home, to send later.</p>
+    <button class="p" id="syncBtn" onclick="syncDecks()">Sync decks</button><button onclick="syncDecks(true)">Download only</button><button onclick="loadFeed()">Check feed</button>
     <div class="bar" id="syncBar" style="display:none"><i></i></div>
+    <div class="small" id="syncStatus" style="white-space:pre-wrap;margin:6px 0"></div>
     <ul class="list" id="feedList"></ul>
   </div>
   <div class="card">
@@ -251,7 +254,11 @@ async function pair() {
   S.token = JSON.parse(r.body).token; localStorage.token = S.token; $("pairBox").style.display = "none"; $("code").value = "";
   await afterPair();
 }
-async function afterPair() { setConn(true, S.base.replace("http://", "")); await refreshInfo(); $("infoCard").style.display = $("wifiCard").style.display = "block"; }
+async function setClock() {
+  // inky's own network has no internet time: send the phone's (and its time zone, in minutes east of UTC)
+  await post("/api/time", `${Math.floor(Date.now() / 1000)} ${-new Date().getTimezoneOffset()}`).catch(() => {});
+}
+async function afterPair() { setConn(true, S.base.replace("http://", "")); await setClock(); await refreshInfo(); $("infoCard").style.display = $("wifiCard").style.display = "block"; }
 function forget() { S.base = S.token = ""; localStorage.removeItem("base"); localStorage.removeItem("token"); setConn(false, "not connected"); $("infoCard").style.display = $("wifiCard").style.display = "none"; }
 async function refreshInfo() {
   try {
@@ -267,15 +274,22 @@ const fmtUp = (s) => (s > 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 36
 async function saveWifi() { const r = await post("/api/wifi", $("ssid").value.trim() + "\n" + $("pass").value); toast(r.status === 200 ? "Saved. inky uses it next time." : "Failed: " + r.body); }
 
 // ---------------- decks ----------------
-let feed = null;
+let feed = null, feedOnline = false;
 function feedBase() { return S.feed.replace(/[^/]*$/, ""); }
 async function loadFeed() {
   $("feedUrl").value = S.feed;
   const r = await call((id) => Native.http(id, "GET", S.feed + "?t=" + Date.now(), "", ""));
-  if (r.status !== 200) { $("feedList").innerHTML = `<li class="small">Couldn't load the feed (${r.status}). Check the phone's internet connection.</li>`; return; }
-  try { feed = JSON.parse(r.body); } catch { $("feedList").innerHTML = `<li class="small">The feed isn't valid JSON.</li>`; return; }
+  let note = "";
+  try {
+    if (r.status !== 200) throw new Error(r.status === -1 ? r.body : "HTTP " + r.status);
+    feed = JSON.parse(r.body); localStorage.feedCache = r.body; localStorage.feedCacheUrl = S.feed; feedOnline = true;
+  } catch (e) {
+    feedOnline = false;
+    if (localStorage.feedCache && localStorage.feedCacheUrl === S.feed) { feed = JSON.parse(localStorage.feedCache); note = `<li class="small">No internet (${esc(e.message)}): showing the feed this phone saved last time.</li>`; }
+    else { feed = null; $("feedList").innerHTML = `<li class="small">Couldn't load the feed (${esc(e.message)}). The phone needs internet once (Wi-Fi or mobile data) to download decks.</li>`; return; }
+  }
   const dev = S.token ? await deviceBuilds() : {};
-  $("feedList").innerHTML = feed.decks.map((d) => {
+  $("feedList").innerHTML = note + feed.decks.map((d) => {
     const st = !S.token ? "" : dev[d.id] === d.build ? `<span class="badge ok">on device</span>` : dev[d.id] ? `<span class="badge new">update</span>` : `<span class="badge new">new</span>`;
     return `<li><div class="grow"><div class="t">${esc(d.title)}</div><div class="small">${esc(d.subtitle || "")} · ${d.groups} groups · ${d.cards} cards · ${Math.round(d.bytes / 1024)} KB</div></div>${st}</li>`;
   }).join("") || `<li class="small">The feed has no decks yet.</li>`;
@@ -291,29 +305,84 @@ async function deviceBuilds() {
   } catch {}
   return out;
 }
-async function syncDecks() {
-  if (!S.token) { toast("Connect to inky first."); return; }
+// a line in the device's own log (tag "phone"), so a failed sync shows up in the log the device keeps
+function note(msg, level = "info") { return req("POST", `/api/note?level=${level}`, msg).catch(() => {}); }
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const cacheRel = (d, f) => `${d.id}/${d.build}/${f.path}`;
+const deckCached = (d) => d.files.every((f) => Native.cached(cacheRel(d, f), f.size));
+// get one deck file into the phone's cache (3 tries); returns its local path
+async function cacheFile(d, f, say) {
+  const have = Native.cached(cacheRel(d, f), f.size); if (have) return have;
+  const url = feedBase() + d.id + "/" + f.path; let last = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) { say(`retrying ${f.path} (try ${attempt}/3): ${last}`); await sleepMs(1500 * attempt); }
+    const dl = await call((id) => Native.fetchTo(id, url, cacheRel(d, f)));
+    if (dl.status === 200) return dl.path;
+    last = dl.status === -1 ? `network error: ${dl.path}` : `HTTP ${dl.status}`;
+  }
+  throw new Error(`download of ${url} failed: ${last}`);
+}
+// send one cached file to inky (3 tries)
+async function sendFile(local, dest, say) {
+  let last = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) { say(`retrying ${dest} (try ${attempt}/3): ${last}`); await sleepMs(1500 * attempt); }
+    const up = await call((id) => Native.upload(id, local, S.base, dest, S.token, false));
+    if (up.status === 200) return;
+    last = up.status === -1 ? `network error: ${up.body}` : `HTTP ${up.status} ${up.body}`;
+    if (up.status === 401) break;   // pairing lost: retrying won't help
+  }
+  throw new Error(`sending ${dest} to inky failed: ${last}`);
+}
+async function syncDecks(downloadOnly = false) {
+  const send = !downloadOnly;
+  if (send && !S.token) { toast("Connect to inky first (or use Download only)."); return; }
   const btn = $("syncBtn"); btn.disabled = true; const bar = $("syncBar"); bar.style.display = "block";
+  const status = $("syncStatus"); const say = (m) => { status.textContent = m; };
+  const pct = (n, t) => { bar.firstElementChild.style.width = Math.round((n * 100) / (t || 1)) + "%"; };
   try {
-    if (!feed) await loadFeed(); if (!feed) throw new Error("no feed");
-    const dev = await deviceBuilds();
-    const todo = feed.decks.filter((d) => dev[d.id] !== d.build);
-    const total = todo.reduce((a, d) => a + d.bytes, 0) || 1; let done = 0;
-    if (!todo.length) { toast("All decks are up to date."); return; }
-    for (const d of todo) {
-      toast(`Syncing ${d.title}…`, 60000);
-      await req("DELETE", `/api/file?path=${qp("decks/" + d.id)}&tree=1`);
-      for (const f of d.files) {
-        const dl = await call((id) => Native.fetch(id, feedBase() + d.id + "/" + f.path));
-        if (dl.status !== 200) throw new Error(`download of ${d.id}/${f.path} failed (${dl.status})`);
-        await uploadFile(dl.path, `decks/${d.id}/${f.path}`);
-        done += f.size; bar.firstElementChild.style.width = Math.round((done * 100) / total) + "%";
+    say("Loading the deck feed…");
+    await loadFeed(); if (!feed) throw new Error("no deck feed: the phone needs internet once to get it");
+    Native.pruneCache(JSON.stringify(feed.decks.map((d) => `${d.id}/${d.build}`)));
+    const dev = send ? await deviceBuilds() : {};
+    const todo = feed.decks.filter((d) => (send ? dev[d.id] !== d.build : !deckCached(d)));
+    if (!todo.length) { say(send ? "inky already has every deck." : "This phone already has every deck."); return; }
+    // 1. download what the phone doesn't have yet
+    const missing = todo.filter((d) => !deckCached(d));
+    if (missing.length && !feedOnline && send) {
+      const ready = todo.filter((d) => deckCached(d));
+      if (!ready.length) throw new Error("no internet, and this phone hasn't downloaded these decks yet. Use mobile data, or tap Download only while on the internet, then sync again.");
+      say(`No internet: sending the ${ready.length} deck(s) this phone already has.`); todo.splice(0, todo.length, ...ready);
+    } else if (missing.length) {
+      const total = missing.reduce((a, d) => a + d.bytes, 0); let done = 0;
+      for (const d of missing) for (const f of d.files) {
+        say(`Downloading ${d.title}: ${f.path}`);
+        await cacheFile(d, f, say); done += f.size; pct(done, total);
       }
     }
-    toast(`Synced ${todo.length} deck${todo.length > 1 ? "s" : ""}. They appear on inky's home page.`);
+    if (!send) { say(`Downloaded ${missing.length} deck(s) to this phone. Connect to inky and tap Sync decks to send them.`); return; }
+    // 2. send to inky: deck.json last, so a deck only appears once all its pictures are there
+    await note(`sync: sending ${todo.length} deck(s): ${todo.map((d) => d.id).join(", ")}`);
+    const total = todo.reduce((a, d) => a + d.bytes, 0); let done = 0; pct(0, 1);
+    for (const d of todo) {
+      const files = d.files.slice().sort((a, b) => (a.path === "deck.json") - (b.path === "deck.json"));
+      await req("DELETE", `/api/file?path=${qp("decks/" + d.id)}&tree=1`);
+      for (let i = 0; i < files.length; i++) {
+        say(`Sending ${d.title}: ${files[i].path} (${i + 1}/${files.length})`);
+        const local = Native.cached(cacheRel(d, files[i]), files[i].size);
+        if (!local) throw new Error(`${d.id}/${files[i].path} is missing from the phone's copy`);
+        await sendFile(local, `decks/${d.id}/${files[i].path}`, say);
+        done += files[i].size; pct(done, total);
+      }
+      await note(`sync: ${d.id} done (${files.length} files)`);
+    }
+    say(`Sent ${todo.length} deck${todo.length > 1 ? "s" : ""}. They appear on inky's home page.`);
     await loadFeed(); await loadDevDecks();
-  } catch (e) { toast("Sync stopped: " + e.message, 6000); }
-  finally { btn.disabled = false; bar.style.display = "none"; bar.firstElementChild.style.width = "0"; }
+  } catch (e) {
+    say("Sync stopped: " + e.message);
+    if (send && S.token) await note("sync stopped: " + e.message, "error");
+  }
+  finally { btn.disabled = false; bar.style.display = "none"; pct(0, 1); }
 }
 async function loadDevDecks() {
   try {

@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <mutex>
+#include <errno.h>
+#include <string.h>
 
 #ifndef INKY_BUILD
 #define INKY_BUILD ""
@@ -39,7 +41,7 @@ std::string bmp(const Canvas& c) {
   o.reserve(size); for (int y = h - 1; y >= 0; y--) o.append((const char*)c.data() + (size_t)y * w, w);
   return o;
 }
-void handle(HttpReq& rq, HttpRes& rs) {
+void route(HttpReq& rq, HttpRes& rs) {
   const std::string& P = rq.path;
   if (P == "/api/info") { rs.body = info(); return; }
   if (P == "/api/pair" && rq.method == "POST") {
@@ -87,13 +89,28 @@ void handle(HttpReq& rq, HttpRes& rs) {
     if (rq.method == "PUT" || rq.method == "POST") {
       if (path.empty() || !hal::sdMounted()) { rs.status = 400; rs.body = "{\"error\":\"no path or no SD card\"}"; return; }
       std::string a = vfs::abs(path), tmp = a + ".part"; vfsMkdirs(a.substr(0, a.rfind('/')));
-      FILE* f = fopen(tmp.c_str(), "wb"); if (!f) { rs.status = 500; rs.body = "{\"error\":\"cannot write (SD card?)\"}"; return; }
+      FILE* f = fopen(tmp.c_str(), "wb");
+      if (!f) { int e = errno; rs.status = 500; rs.body = "{\"error\":\"cannot write " + jsonEsc(path) + ": " + jsonEsc(strerror(e)) + "\"}"; return; }
       long got = 0; bool ok = rq.streamBody([&](const char* d, size_t n) { got += n; return fwrite(d, 1, n, f) == n; });
       fclose(f);
       if (!ok || got != rq.contentLength) { remove(tmp.c_str()); rs.status = 500; rs.body = "{\"error\":\"upload interrupted\"}"; LOGW("api", "upload of %s interrupted", path.c_str()); return; }
       remove(a.c_str()); rename(tmp.c_str(), a.c_str());
       LOGI("api", "received %s (%ld bytes)", path.c_str(), got); rs.body = "{\"ok\":true,\"bytes\":" + std::to_string(got) + "}"; return;
     }
+  }
+  if (P == "/api/time" && rq.method == "POST") {   // the phone sets the clock (inky's own network has no internet time)
+    // body: "<unix seconds> [<minutes east of UTC>]"
+    std::string b; rq.readBody(b, 48); long long t = 0; int tz = 0; int n = sscanf(b.c_str(), "%lld %d", &t, &tz);
+    bool ok = n >= 1 && hal::setClock((time_t)t);
+    if (n >= 2 && tz >= -14 * 60 && tz <= 14 * 60) { settings::set("tz_min", std::to_string(tz)); onMain([] { applyTimezone(); }); }
+    if (ok) LOGI("time", "clock set from the phone (UTC%+d min)", tz); else LOGW("time", "phone sent a bad time: %s", b.c_str());
+    rs.body = ok ? "{\"ok\":true}" : "{\"ok\":false}"; return;
+  }
+  if (P == "/api/note" && rq.method == "POST") {   // the phone app writes its own events into this log
+    std::string m; rq.readBody(m, 2048); while (!m.empty() && isspace((unsigned char)m.back())) m.pop_back();
+    std::string lv = rq.param("level");
+    logx::line(lv == "error" ? logx::Error : lv == "warn" ? logx::Warn : lv == "debug" ? logx::Debug : logx::Info, "phone", m);
+    rs.body = "{\"ok\":true}"; return;
   }
   if (P == "/api/mkdir" && rq.method == "POST") { rs.body = vfs::mkdirs(path) ? "{\"ok\":true}" : "{\"ok\":false}"; return; }
   if (P == "/api/eval" && rq.method == "POST") {
@@ -122,6 +139,18 @@ void handle(HttpReq& rq, HttpRes& rs) {
   }
   rs.status = 404; rs.body = "{\"error\":\"no such endpoint\"}";
 }
+// every refused or failed request is logged, so a phone-side failure always leaves a trace on the device
+void handle(HttpReq& rq, HttpRes& rs) {
+  std::string q = rq.query; size_t t = q.find("token="); if (t != std::string::npos) q = q.substr(0, t) + "token=…";
+  if (q.size() > 120) q = q.substr(0, 120);
+  bool quiet = rq.path == "/api/log" || rq.path == "/api/info";   // polled every few seconds
+  if (!quiet) LOGD("api", "%s %s%s%s (%ld bytes)", rq.method.c_str(), rq.path.c_str(), q.empty() ? "" : "?", q.c_str(), rq.contentLength);
+  route(rq, rs);
+  if (rs.status >= 400) {
+    std::string b = rs.body.size() > 160 ? rs.body.substr(0, 160) : rs.body;
+    LOGW("api", "%s %s%s%s -> %d %s", rq.method.c_str(), rq.path.c_str(), q.empty() ? "" : "?", q.c_str(), rs.status, b.c_str());
+  }
+}
 }
 
 bool serverRunning() { return g_on; }
@@ -132,9 +161,11 @@ bool serverStart() {
   if (g_on) return true;
   char b[8]; snprintf(b, sizeof b, "%04u", (unsigned)(hal::random32() % 10000)); g_code = b;
   std::string ssid = settings::get("wifi_ssid"), pass = settings::get("wifi_pass");
+  // wifi_mode: "own" (default) = inky makes its own network for the phone; "home" = join the saved home network
+  bool home = settings::get("wifi_mode") == "home";
   g_ap = false;
-  if (ssid.empty() || !hal::wifiConnect(ssid.c_str(), pass.c_str(), 15000)) {
-    if (!ssid.empty()) LOGW("net", "could not join \"%s\"; starting the inky-setup network", ssid.c_str());
+  if (!home || ssid.empty() || !hal::wifiConnect(ssid.c_str(), pass.c_str(), 15000)) {
+    if (home && !ssid.empty()) LOGW("net", "could not join \"%s\"; starting inky's own network", ssid.c_str());
     g_ap = hal::wifiStartAP("inky-setup");
     if (!g_ap) { LOGE("net", "Wi-Fi failed"); return false; }
   }

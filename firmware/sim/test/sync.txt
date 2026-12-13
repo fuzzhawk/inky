@@ -1,0 +1,24 @@
+# inky downloads the deck feed itself (Phone link -> Download decks here). smoke.sh serves $DECKS on port 18093.
+eval net.wifi("home", "pw"); sys.set("wifi_mode", "home"); sys.set("feed_url", "http://127.0.0.1:18093/index.json"); return "ok"
+eval require("app").push(require("phone").new()); return "phone"
+wait 500
+shot phone-home.png
+expect select(2, require("ui").find("sync")) == 594 and require("ui").find("mode") ~= nil
+tap 240 594
+realwait 10000
+shot sync.png
+expect require("app").top().name == "sync" and require("app").top().phase == "done"
+expect fs.exists("decks/comics/deck.json") and fs.exists("decks/signals/img") and #fs.list("decks/comics/img") > 5
+# a second run finds nothing to do
+eval require("app").pop(); require("app").push(require("sync").new()); return "again"
+realwait 2000
+expect require("app").top().phase == "done" and require("app").top().total == 0
+expect-no-errors
+# switching to inky's own network: the page says to join inky-setup and hides the download button
+eval require("app").pop(); return "back to phone"
+wait 300
+tap 240 660
+wait 500
+shot phone-own.png
+expect net.status().ap == true and require("ui").find("sync") == nil and sys.get("wifi_mode") == "own"
+expect-no-errors

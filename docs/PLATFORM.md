@@ -31,7 +31,7 @@ Everything lives in one folder, `/inky`, on the card. Scripts only see paths ins
 | `books/` | Long reads: EPUB, FB2, HTML, TXT/MD, text PDFs, and `<name>/` folders of pre-rendered pages from the phone. | The phone app (**Send a book**) |
 | `state/` | Reading progress, card state (game positions, oracle draws), book positions. Safe to delete. | The shell |
 | `logs/` | `inky.log` and its rotated copies. | The core |
-| `settings.json` | Settings (`light`, `warmth`, `sleep_min`, `full_every`, `gray`, `lua_mem_kb`, Wi-Fi, pairing token). | The core |
+| `settings.json` | Settings (`light`, `warmth`, `sleep_min`, `full_every`, `gray`, `lua_mem_kb`, `wifi_mode`, `tz_min`, `feed_url`, Wi-Fi, pairing token). | The core |
 
 The firmware also contains a **factory copy** of `sys/` and the built-in test deck. If the card is missing or empty, inky still boots from the factory copy.
 
@@ -85,7 +85,7 @@ The device is meant to run unattended for weeks, so a bad script can never brick
 
 ## Phone API
 
-The phone app talks to the device over HTTP on port 80, advertised as `_inky._tcp` over mDNS. When no Wi-Fi network is saved, the device creates its own network called `inky-setup`.
+The phone app talks to the device over HTTP on port 80, advertised as `_inky._tcp` over mDNS. By default (`wifi_mode` = `own`), the device creates its own open network, **inky-setup**, at `192.168.4.1`, and the app sends its device traffic over that Wi-Fi while downloading decks over mobile data. With `wifi_mode` = `home`, it joins the saved home network instead, falling back to its own network if it can't.
 
 Pairing: the device shows a 4-digit code, and the phone sends it as the body of `POST /api/pair`, which returns a token. After 5 wrong codes, pairing is switched off until the Phone link page is opened again. Every other call needs that token in the `x-inky-token` header.
 
@@ -100,8 +100,12 @@ Pairing: the device shows a 4-digit code, and the phone sends it as the body of 
 | `GET /api/screen` | The current screen as a BMP image. |
 | `POST /api/input?type=&x=&y=&name=` | Inject a tap or button press (remote control). |
 | `GET/POST /api/settings` · `POST /api/wifi` | Settings and Wi-Fi credentials. The token and password are never returned. |
+| `POST /api/time` | Body `<unix seconds> <minutes east of UTC>`: sets the clock (system and RTC chip) and the time zone (`tz_min`). |
+| `POST /api/note?level=info\|warn\|error` | Body = text: writes a line tagged `phone` into the device log (the app reports its sync steps and failures this way). |
 
-The phone app's **Files**, **Log**, **Screen** and **Lua console** tabs are thin front ends for these endpoints.
+The phone app's **Files**, **Log**, **Screen** and **Lua console** tabs are thin front ends for these endpoints. Every request is logged at debug level, and every refused or failed one as a warning with its status and reason.
+
+On home Wi-Fi, the device can also fetch decks itself: Phone link → **Download decks here** (`sys/sync.lua`) reads the feed at `feed_url` and downloads new and changed decks one file per step, writing each deck's `deck.json` last.
 
 ## Changing the UI without reflashing
 

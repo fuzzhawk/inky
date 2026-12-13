@@ -1,7 +1,11 @@
 package dev.inky.companion
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -62,11 +66,34 @@ class MainActivity : Activity() {
     discovery?.let { try { nsd?.stopServiceDiscovery(it) } catch (_: Exception) {} }
     discovery = null; lock?.release(); lock = null
   }
+  /**
+   * The Wi-Fi network, for talking to inky. On inky's own network (no internet) Android keeps mobile data as the
+   * default route, so requests to inky must be sent over Wi-Fi explicitly; everything else (the deck feed) uses
+   * the default network, i.e. mobile data while the phone is on inky's network.
+   */
+  private fun wifiNetwork(): Network? {
+    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    @Suppress("DEPRECATION")
+    return cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+  }
+  private fun isLan(host: String): Boolean {
+    if (host.endsWith(".local")) return true
+    val p = host.split('.').mapNotNull { it.toIntOrNull() }; if (p.size != 4) return false
+    return p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31) || (p[0] == 169 && p[1] == 254)
+  }
   private fun open(url: String, method: String, token: String, timeout: Int = 20000): HttpURLConnection {
-    val c = URL(url).openConnection() as HttpURLConnection
+    val u = URL(url)
+    val net = if (isLan(u.host)) wifiNetwork() else null
+    val c = (net?.openConnection(u) ?: u.openConnection()) as HttpURLConnection
     c.requestMethod = method; c.connectTimeout = 6000; c.readTimeout = timeout
     if (token.isNotEmpty()) c.setRequestProperty("X-Inky-Token", token)
     return c
+  }
+
+  private fun cacheFile(rel: String): File {
+    val root = File(filesDir, "feed"); val f = File(root, rel)
+    if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator)) throw IllegalArgumentException("bad cache path $rel")
+    return f
   }
 
   inner class Bridge {
@@ -127,8 +154,29 @@ class MainActivity : Activity() {
           val f = File.createTempFile("dl", ".bin", cacheDir)
           c.inputStream.use { i -> f.outputStream().use { i.copyTo(it) } }
           js("onFetched", id, code, f.absolutePath)
-        } catch (e: Exception) { js("onFetched", id, -1, e.message ?: "network error") }
+        } catch (e: Exception) { js("onFetched", id, -1, "${e.javaClass.simpleName}: ${e.message}") }
       }
+    }
+    /** download into the deck cache (filesDir/feed/rel), keeping what is already there. -> onFetched(id, status, localPath) */
+    @JavascriptInterface fun fetchTo(id: Int, url: String, rel: String) {
+      thread {
+        try {
+          val f = cacheFile(rel); f.parentFile?.mkdirs()
+          val c = open(url, "GET", "", 60000); c.useCaches = false; val code = c.responseCode
+          if (code >= 400) { js("onFetched", id, code, ""); return@thread }
+          val part = File(f.path + ".part")
+          c.inputStream.use { i -> part.outputStream().use { i.copyTo(it) } }
+          if (!part.renameTo(f)) { part.delete(); throw java.io.IOException("cannot save ${f.name}") }
+          js("onFetched", id, code, f.absolutePath)
+        } catch (e: Exception) { js("onFetched", id, -1, "${e.javaClass.simpleName}: ${e.message}") }
+      }
+    }
+    /** the cached file's path if it exists with this size, else "" */
+    @JavascriptInterface fun cached(rel: String, size: Long): String { val f = cacheFile(rel); return if (f.isFile && (size < 0 || f.length() == size)) f.absolutePath else "" }
+    /** keep only these "<deck>/<build>" folders in the cache */
+    @JavascriptInterface fun pruneCache(keepJson: String) {
+      val keep = JSONArray(keepJson).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
+      File(filesDir, "feed").listFiles()?.forEach { d -> d.listFiles()?.forEach { b -> if ("${d.name}/${b.name}" !in keep) b.deleteRecursively() }; if (d.list()?.isEmpty() == true) d.delete() }
     }
     /** stream a local file to the device at dest (SD path under inky/). -> onProgress(id, pct), onUploaded(id, status, body) */
     @JavascriptInterface fun upload(id: Int, localPath: String, base: String, dest: String, token: String, deleteAfter: Boolean) {
@@ -138,12 +186,20 @@ class MainActivity : Activity() {
           val c = open("$base/api/file?path=" + URLEncoder.encode(dest, "UTF-8"), "PUT", token, 90000)
           c.doOutput = true; c.setFixedLengthStreamingMode(f.length())
           val buf = ByteArray(32 * 1024); var sent = 0L; var last = -1
-          f.inputStream().use { i -> c.outputStream.use { o ->
-            while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); sent += n
-              val pct = (sent * 100 / maxOf(1, f.length())).toInt(); if (pct / 5 != last) { last = pct / 5; js("onProgress", id, pct) } } } }
+          try {
+            f.inputStream().use { i -> c.outputStream.use { o ->
+              while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); sent += n
+                val pct = (sent * 100 / maxOf(1, f.length())).toInt(); if (pct / 5 != last) { last = pct / 5; js("onProgress", id, pct) } } } }
+          } catch (e: Exception) {
+            // the device may have answered early (an error) and closed the connection: report its answer if there is one
+            val code = try { c.responseCode } catch (_: Exception) { -1 }
+            val why = if (code > 0) (c.errorStream ?: c.inputStream)?.bufferedReader()?.readText() ?: "" else ""
+            js("onUploaded", id, code, if (code > 0) why else "${e.javaClass.simpleName}: ${e.message} after ${sent} of ${f.length()} bytes")
+            if (deleteAfter) f.delete(); return@thread
+          }
           val code = c.responseCode
           js("onUploaded", id, code, (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
-        } catch (e: Exception) { js("onUploaded", id, -1, e.message ?: "error") }
+        } catch (e: Exception) { js("onUploaded", id, -1, "${e.javaClass.simpleName}: ${e.message}") }
         if (deleteAfter) f.delete()
       }
     }

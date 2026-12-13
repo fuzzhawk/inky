@@ -25,5 +25,15 @@ if [ -n "${DECKS:-}" ]; then
   set -e
   grep -E "^(ok|FAIL)" play.txt
   if [ $rc -ne 0 ]; then echo "deck play test FAILED (exit $rc)"; tail -n 40 play.log; exit 1; fi
+  # on-device deck download from a local copy of the feed
+  (cd "$DECKS" && exec python3 -m http.server 18093 >/dev/null 2>&1) & srv=$!
+  sleep 1; rm -rf "$out/sync" && mkdir -p "$out/sync/sd" && cd "$out/sync"
+  set +e
+  INKY_SD="$out/sync/sd" INKY_HTTP_PORT=18094 timeout 300 "$here/build/inky_sim" "$here/test/sync.txt" > sync.txt 2> sync.log
+  rc=$?
+  set -e
+  kill $srv 2>/dev/null || true
+  grep -E "^(ok|FAIL)" sync.txt
+  if [ $rc -ne 0 ]; then echo "deck download test FAILED (exit $rc)"; tail -n 40 sync.log; exit 1; fi
 fi
 echo "screenshots in $out"

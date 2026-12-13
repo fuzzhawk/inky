@@ -256,7 +256,11 @@ int f_list(lua_State* L) {
 int f_exists(lua_State* L) { lua_pushboolean(L, vfs::exists(pathArg(L, 1))); return 1; }
 int f_isdir(lua_State* L) { lua_pushboolean(L, vfs::isDir(pathArg(L, 1))); return 1; }
 int f_size(lua_State* L) { long s = vfs::size(pathArg(L, 1)); if (s < 0) lua_pushnil(L); else lua_pushinteger(L, s); return 1; }
-int f_remove(lua_State* L) { lua_pushboolean(L, vfs::remove(pathArg(L, 1))); return 1; }
+int f_remove(lua_State* L) {   // fs.remove(path [, tree]): tree = true removes a folder and everything in it
+  std::string p = pathArg(L, 1); if (p.empty()) return luaL_error(L, "fs.remove: refusing to remove the inky folder");
+  uint32_t t0 = hal::cpuMs(); bool ok = lua_toboolean(L, 2) ? vfs::removeTree(p) : vfs::remove(p); vm::nativeTime(hal::cpuMs() - t0);
+  lua_pushboolean(L, ok); return 1;
+}
 int f_mkdir(lua_State* L) { lua_pushboolean(L, vfs::mkdirs(pathArg(L, 1))); return 1; }
 int f_rename(lua_State* L) { lua_pushboolean(L, vfs::rename(pathArg(L, 1), pathArg(L, 2))); return 1; }
 int f_onsd(lua_State* L) { lua_pushboolean(L, vfs::onSd(pathArg(L, 1))); return 1; }

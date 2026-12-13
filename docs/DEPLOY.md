@@ -35,15 +35,27 @@ To watch the first boot, open the flasher's **Monitor** and **Save log**. Send t
 
 ## 3. Pair the phone
 
-1. On inky: home → **☍ phone**. It starts Wi-Fi and shows a 4-digit code. With no Wi-Fi saved, it creates a network called **inky-setup**; join that from the phone first.
-2. In the app: **Find inky** (or type the address shown) → enter the code → **Pair**.
-3. **Home Wi-Fi** → enter your network → **Save on device**. Next time, inky joins it directly.
+inky makes its own Wi-Fi network for the phone, **inky-setup**, so your home network isn't involved.
+
+1. On inky, go to home → **☍ phone**. The page shows a 4-digit pairing code.
+2. On the phone, join the Wi-Fi network **inky-setup**. Android will say it has no internet: choose to **stay connected**. Keep mobile data on if you can, because the app uses it to download decks while it talks to inky over Wi-Fi.
+3. In the app, tap **inky's own Wi-Fi**, enter the code, and tap **Pair**. The app also sets inky's clock and time zone from the phone.
+
+The pairing is remembered. Next time, open ☍ phone on inky, join inky-setup, and tap **inky's own Wi-Fi**.
+
+**Home Wi-Fi is optional.** If you save your home network in the app (**Home Wi-Fi**), inky's Phone link page offers **Use … instead**. On home Wi-Fi, the page also has **Download decks here**, which downloads new decks straight from the feed with no phone involved. The same button switches back to **Use inky's own Wi-Fi**.
 
 ## 4. Get content on
 
-- **Decks:** **This week's decks → Sync decks**. The app downloads the deck feed (`/inky/decks/index.json` on the Pages site) and sends only the decks that changed.
+- **Decks:** in the app's **Decks** tab, tap **Sync decks**:
+  1. The app downloads new and changed decks from the feed onto the phone, over mobile data or any internet.
+  2. It sends them to inky. Decks inky already has are skipped.
+
+  **No mobile data?** Tap **Download only** while the phone has internet (at home, say). Later, on inky-setup, tap **Sync decks**: it sends what the phone already downloaded.
 - **Books:** **Send a book** (EPUB, FB2, HTML, TXT, text PDF), or **Send a PDF as pages** for scanned or complex PDFs (rendered on the phone).
 - **Scripts:** **Files** → edit or upload anything under `sys/` → **Save and reload**. See [PLATFORM.md](PLATFORM.md#changing-the-ui-without-reflashing).
+
+If a sync stops, the reason stays under the buttons, and the same reason is written into inky's log (tag `phone`). Every request inky refuses is logged too (tag `api`).
 
 ## 5. New content every week
 
@@ -74,6 +86,7 @@ The six starter decks have about 245 screen pages, roughly 3–5 hours of readin
 | A card says "This card could not be shown" | A script error on that card. The message is on the card and in the log. The rest of the deck works. |
 | An error page instead of a screen | Tap **Back**. Phone app → **Log** shows the traceback. |
 | **Safe mode** screen | Read the reason. Try **Retry scripts**, then **Run factory scripts**. **Restore factory scripts** undoes every change in `sys/`. |
+| Sync stops | The reason is shown under the Sync button and in inky's log. "No internet": turn on mobile data, or use **Download only** at home first. "network error" sending to inky: check the phone is still on inky-setup (Android sometimes switches back to a network with internet). |
 | Frozen, nothing responds | Press **Reset**. If it keeps happening, save a log from the flasher's monitor. |
 | Want gen 1 back | Flash **inky gen 1** from the flasher. Your books stay on the SD card. Gen 1 ignores `/inky/`. |
 | Want stock back | Flash your backup with **Local file at 0x0**. |

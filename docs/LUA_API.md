@@ -85,7 +85,7 @@ The shell (`app.lua`) calls `screen.show` for you after drawing, so screens and 
 | `fs.append(path, data) -> ok` | |
 | `fs.list([dir]) -> {{name=, dir=, size=, factory=}, ...}` | SD entries plus built-in ones not overridden (`factory=true`). |
 | `fs.exists(p)` · `fs.isdir(p)` · `fs.size(p)` · `fs.onsd(p)` | `onsd` is false for a file that exists only as the factory copy. |
-| `fs.remove(p)` · `fs.mkdir(p)` · `fs.rename(a, b)` | |
+| `fs.remove(p, [tree])` · `fs.mkdir(p)` · `fs.rename(a, b)` | `tree = true` removes a folder and everything in it. |
 
 ## json
 
