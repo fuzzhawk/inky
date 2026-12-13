@@ -27,8 +27,8 @@ std::string HttpReq::param(const std::string& k) const {
 bool HttpReq::streamBody(const std::function<bool(const char*, size_t)>& sink) {
   long left = contentLength;
   if (!preBuf.empty()) { size_t n = std::min<size_t>(preBuf.size(), left); if (!sink(preBuf.data(), n)) return false; left -= n; preBuf.clear(); }
-  // Heap, not thread_local: on ESP-IDF every task reserves its stack for ALL thread-local data, so an 8 KB
-  // thread_local made the system's 1 KB startup tasks fail to create (boot loop: assert in esp_ipc_init).
+  // Heap, not thread-local storage: on ESP-IDF every task reserves stack for ALL TLS data, so an 8 KB
+  // TLS buffer made the system's 1 KB startup tasks fail to create (boot loop: assert in esp_ipc_init).
   std::vector<char> store(8192); char* buf = store.data(); const size_t cap = store.size();
   while (left > 0) {
     fd_set fs; FD_ZERO(&fs); FD_SET(fd, &fs); timeval tv{15, 0};
