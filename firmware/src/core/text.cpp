@@ -1,5 +1,5 @@
 #include "text.h"
-#include "gfx.h"
+#include "font.h"
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>

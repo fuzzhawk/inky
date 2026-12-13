@@ -1,0 +1,149 @@
+// Phone API over Wi-Fi (HTTP on port 80, mDNS "inky.local"). Pair once with the code shown on the device; the
+// phone then sends the token in the x-inky-token header. Anything that touches Lua runs on the main loop.
+#include "runtime.h"
+#include "httpd.h"
+#include "vm.h"
+#include "vfs.h"
+#include "log.h"
+#include "settings.h"
+#include "../hal/hal.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <mutex>
+
+#ifndef INKY_BUILD
+#define INKY_BUILD ""
+#endif
+#define INKY_VERSION "2.0.0"
+
+namespace rt {
+namespace {
+Httpd g_srv; std::string g_code, g_ip; bool g_ap = false, g_on = false;
+std::string j(const std::string& s) { return "\"" + jsonEsc(s) + "\""; }
+std::string info() {
+  char b[512];
+  snprintf(b, sizeof b, "{\"name\":\"inky\",\"version\":\"%s\",\"build\":\"%s\",\"battery\":%d,\"charging\":%s,\"screen\":[%d,%d],\"safe_mode\":%s,"
+           "\"uptime_s\":%u,\"lua_kb\":%u,\"lua_peak_kb\":%u,\"lua_limit_kb\":%u,\"heap_kb\":%u,\"psram_kb\":%u,\"errors\":%u,\"warnings\":%u,\"script_errors\":%u,\"gray\":%s,\"sd\":%s}",
+           INKY_VERSION, INKY_BUILD[0] ? INKY_BUILD : "local", hal::batteryPercent(), hal::charging() ? "true" : "false", SCREEN_W, SCREEN_H, safeMode() ? "true" : "false",
+           (unsigned)(hal::millis() / 1000), (unsigned)(vm::memUsed() / 1024), (unsigned)(vm::memPeak() / 1024), (unsigned)(vm::memLimit() / 1024),
+           (unsigned)(hal::freeHeap() / 1024), (unsigned)(hal::freePsram() / 1024), (unsigned)(logx::count(logx::Error) + logx::count(logx::Fatal)),
+           (unsigned)logx::count(logx::Warn), (unsigned)vm::errorCount(), hal::grayCapable() ? "true" : "false", hal::sdMounted() ? "true" : "false");
+  return b;
+}
+std::string bmp(const Canvas& c) {
+  int w = c.width(), h = c.height(); uint32_t pal = 256 * 4, off = 14 + 40 + pal, size = off + (uint32_t)w * h;
+  std::string o(off, '\0'); auto p32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; i++) o[at + i] = (char)(v >> (8 * i)); };
+  o[0] = 'B'; o[1] = 'M'; p32(2, size); p32(10, off); p32(14, 40); p32(18, w); p32(22, h); o[26] = 1; o[28] = 8; p32(34, (uint32_t)w * h); p32(46, 256);
+  for (int i = 0; i < 256; i++) { o[54 + i * 4] = o[55 + i * 4] = o[56 + i * 4] = (char)i; }
+  o.reserve(size); for (int y = h - 1; y >= 0; y--) o.append((const char*)c.data() + (size_t)y * w, w);
+  return o;
+}
+void handle(HttpReq& rq, HttpRes& rs) {
+  const std::string& P = rq.path;
+  if (P == "/api/info") { rs.body = info(); return; }
+  if (P == "/api/pair" && rq.method == "POST") {
+    std::string body; rq.readBody(body, 64); while (!body.empty() && isspace((unsigned char)body.back())) body.pop_back();
+    if (g_code.empty() || body != g_code) { rs.status = 401; rs.body = "{\"error\":\"wrong code\"}"; LOGW("api", "pairing attempt with a wrong code"); return; }
+    char tok[33]; for (int i = 0; i < 32; i++) tok[i] = "0123456789abcdef"[rand() % 16]; tok[32] = 0;
+    settings::set("api_token", tok); rs.body = std::string("{\"token\":\"") + tok + "\"}"; LOGI("api", "phone paired"); return;
+  }
+  std::string tok = settings::get("api_token"); std::string given = rq.header("x-inky-token"); if (given.empty()) given = rq.param("token");
+  if (tok.empty() || given != tok) { rs.status = 401; rs.body = "{\"error\":\"pair first\"}"; return; }
+  std::string path = rq.param("path");
+  if (!vfs::valid(path)) { rs.status = 400; rs.body = "{\"error\":\"bad path\"}"; return; }
+
+  if (P == "/api/log") {
+    rs.type = "text/plain; charset=utf-8";
+    rs.body = logx::text(strtoul(rq.param("since").c_str(), nullptr, 10), atoi(rq.param("level").c_str()), rq.param("max").empty() ? 400 : atoi(rq.param("max").c_str()));
+    return;
+  }
+  if (P == "/api/crash") { rs.type = "text/plain; charset=utf-8"; rs.body = logx::crashText(); return; }
+  if (P == "/api/files") {
+    std::string b = "["; bool first = true;
+    for (auto& e : vfs::list(path)) { if (!first) b += ","; first = false;
+      b += "{\"name\":" + j(e.name) + ",\"dir\":" + (e.dir ? "true" : "false") + ",\"size\":" + std::to_string(e.size) + ",\"factory\":" + (e.factory ? "true" : "false") + "}"; }
+    rs.body = b + "]"; return;
+  }
+  if (P == "/api/file") {
+    if (rq.method == "GET") {
+      rs.type = "application/octet-stream";
+      if (vfs::onSd(path)) { rs.fileToSend = vfs::abs(path); return; }
+      if (!vfs::read(path, rs.body)) { rs.status = 404; rs.type = "application/json"; rs.body = "{\"error\":\"not found\"}"; }
+      return;
+    }
+    if (rq.method == "DELETE") {
+      bool ok = rq.param("tree") == "1" ? vfs::removeTree(path) : vfs::remove(path);
+      LOGI("api", "delete %s: %s", path.c_str(), ok ? "ok" : "failed"); rs.body = ok ? "{\"ok\":true}" : "{\"ok\":false}"; return;
+    }
+    if (rq.method == "PUT" || rq.method == "POST") {
+      if (path.empty() || !hal::sdMounted()) { rs.status = 400; rs.body = "{\"error\":\"no path or no SD card\"}"; return; }
+      std::string a = vfs::abs(path), tmp = a + ".part"; vfsMkdirs(a.substr(0, a.rfind('/')));
+      FILE* f = fopen(tmp.c_str(), "wb"); if (!f) { rs.status = 500; rs.body = "{\"error\":\"cannot write (SD card?)\"}"; return; }
+      long got = 0; bool ok = rq.streamBody([&](const char* d, size_t n) { got += n; return fwrite(d, 1, n, f) == n; });
+      fclose(f);
+      if (!ok || got != rq.contentLength) { remove(tmp.c_str()); rs.status = 500; rs.body = "{\"error\":\"upload interrupted\"}"; LOGW("api", "upload of %s interrupted", path.c_str()); return; }
+      remove(a.c_str()); rename(tmp.c_str(), a.c_str());
+      LOGI("api", "received %s (%ld bytes)", path.c_str(), got); rs.body = "{\"ok\":true,\"bytes\":" + std::to_string(got) + "}"; return;
+    }
+  }
+  if (P == "/api/mkdir" && rq.method == "POST") { rs.body = vfs::mkdirs(path) ? "{\"ok\":true}" : "{\"ok\":false}"; return; }
+  if (P == "/api/eval" && rq.method == "POST") {
+    std::string code; rq.readBody(code, 64 * 1024); std::string out;
+    LOGI("api", "console: %.80s", code.c_str());
+    if (!onMain([&] { out = vm::eval(code); }, 20000)) out = "error: timed out waiting for the main loop";
+    rs.type = "text/plain; charset=utf-8"; rs.body = out; return;
+  }
+  if (P == "/api/reload" && rq.method == "POST") { onMain([] { requestReload(); }); rs.body = "{\"ok\":true}"; LOGI("api", "reload requested"); return; }
+  if (P == "/api/safe" && rq.method == "POST") { onMain([] { enterSafeMode("requested from the phone"); }); rs.body = "{\"ok\":true}"; return; }
+  if (P == "/api/factory-restore" && rq.method == "POST") { int n = 0; onMain([&] { n = vfs::restoreFactory("sys/"); requestReload(); }); rs.body = "{\"ok\":true,\"removed\":" + std::to_string(n) + "}"; return; }
+  if (P == "/api/screen") { std::string out; onMain([&] { out = bmp(screen()); }); rs.type = "image/bmp"; rs.body.swap(out); return; }
+  if (P == "/api/input" && rq.method == "POST") { inject(rq.param("type"), atoi(rq.param("x").c_str()), atoi(rq.param("y").c_str()), rq.param("name")); rs.body = "{\"ok\":true}"; return; }
+  if (P == "/api/settings") {
+    if (rq.method == "POST") { std::string k = rq.param("key"); if (k == "api_token" || k.empty()) { rs.status = 400; rs.body = "{\"error\":\"bad key\"}"; return; }
+      settings::set(k, rq.param("value")); rs.body = "{\"ok\":true}"; return; }
+    std::string b = "{"; bool first = true;
+    for (auto& kv : settings::all()) { if (kv.first == "api_token" || kv.first == "wifi_pass") continue; if (!first) b += ","; first = false; b += j(kv.first) + ":" + j(kv.second); }
+    rs.body = b + "}"; return;
+  }
+  if (P == "/api/wifi" && rq.method == "POST") {
+    std::string b; rq.readBody(b, 256); size_t nl = b.find('\n');
+    std::string ssid = b.substr(0, nl); while (!ssid.empty() && isspace((unsigned char)ssid.back())) ssid.pop_back();
+    settings::set("wifi_ssid", ssid); settings::set("wifi_pass", nl == std::string::npos ? "" : b.substr(nl + 1));
+    LOGI("api", "Wi-Fi network set: %s", ssid.c_str()); rs.body = "{\"ok\":true}"; return;
+  }
+  rs.status = 404; rs.body = "{\"error\":\"no such endpoint\"}";
+}
+}
+
+bool serverRunning() { return g_on; }
+std::string serverAddress() { return g_on ? g_ip : ""; }
+std::string pairingCode() { return g_code; }
+bool apMode() { return g_ap; }
+bool serverStart() {
+  if (g_on) return true;
+  srand(hal::millis() ^ (unsigned)time(nullptr));
+  char b[8]; snprintf(b, sizeof b, "%04d", rand() % 10000); g_code = b;
+  std::string ssid = settings::get("wifi_ssid"), pass = settings::get("wifi_pass");
+  g_ap = false;
+  if (ssid.empty() || !hal::wifiConnect(ssid.c_str(), pass.c_str(), 15000)) {
+    if (!ssid.empty()) LOGW("net", "could not join \"%s\"; starting the inky-setup network", ssid.c_str());
+    g_ap = hal::wifiStartAP("inky-setup");
+    if (!g_ap) { LOGE("net", "Wi-Fi failed"); return false; }
+  }
+  g_ip = hal::ipAddress();
+  const char* pe = getenv("INKY_HTTP_PORT"); uint16_t port = pe ? atoi(pe) : 80;
+  if (!g_srv.start(port, handle)) { LOGE("net", "could not start the HTTP server on port %u", port); return false; }
+  hal::mdnsAdvertise("inky", port);
+  g_on = true; LOGI("net", "phone API on %s:%u%s, pairing code %s", g_ip.c_str(), port, g_ap ? " (setup network)" : "", g_code.c_str());
+#ifdef INKY_SIM
+  fprintf(stderr, "PAIRCODE %s\n", g_code.c_str());
+#endif
+  return true;
+}
+void serverStop() {
+  if (!g_on) return;
+  g_srv.stop(); hal::wifiOff(); g_on = false; g_code.clear(); LOGI("net", "phone API stopped, Wi-Fi off");
+}
+void serverPoll() {}
+}

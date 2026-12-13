@@ -1,0 +1,1 @@
+{ "name": "lua", "version": "5.4.7", "build": { "flags": ["-Wno-error"], "srcFilter": ["+<*.c>"] } }

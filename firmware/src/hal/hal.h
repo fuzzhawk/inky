@@ -4,13 +4,14 @@
 #include <stddef.h>
 #include <string>
 
-constexpr int SCREEN_W = 480;   // portrait. X4 Pro panel assumed 800x480 (SSD1677-class); verify on bring-up
+constexpr int SCREEN_W = 480;   // portrait
 constexpr int SCREEN_H = 800;
 
 enum class Refresh : uint8_t {
-  Full,     // full waveform with flashing: clears ghosting (~1.5 s on SSD1677-class panels)
-  Partial,  // non-flashing differential update, good quality (~400 ms)
-  Fast,     // shortest 1-bit (DU/A2-like) waveform; ghosts, for scrolling/animation
+  Full,     // flashing full waveform: clears ghosting (~1.6 s)
+  Partial,  // non-flashing differential update (~0.6 s)
+  Fast,     // same differential waveform, used for animation frames
+  Gray,     // 4-level grayscale image waveform (experimental on the X4 Pro, ~2-3 s); next update is forced Full
 };
 
 enum class Btn : uint8_t { None, Up, Down, Left, Right, Ok, Back, Power };
@@ -20,37 +21,58 @@ struct RawInput {
   int16_t x = 0, y = 0; Btn btn = Btn::None; uint32_t t = 0;
 };
 
+// Why the chip last started. Crash = panic, exception or watchdog.
+enum class ResetKind : uint8_t { PowerOn, Software, DeepSleepWake, Crash, Brownout, Other };
+
+// Survives a crash and a software reset (ESP32: RTC_NOINIT memory). Lost on power loss.
+struct Persist {
+  uint32_t magic;
+  uint32_t crashStreak;          // consecutive boots that ended in a crash before reaching "stable"
+  uint32_t bootCount;
+  char crumb[96];                // what the system was doing (last breadcrumb)
+  uint16_t ringHead;             // crash ring: the last log lines before the reset
+  char ring[2048];
+};
+
 namespace hal {
   void init();
   uint32_t millis();
   void delayMs(uint32_t ms);
-  void* bigAlloc(size_t n);          // PSRAM when available
+  void* bigAlloc(size_t n);          // zeroed, PSRAM when available
+  void* bigRealloc(void* p, size_t n);
   void bigFree(void* p);
+  void feedWatchdog();
 
-  // display: buf is SCREEN_W x SCREEN_H, 1 bit/px, bit set = black. Blocks until the panel finished.
+  // display: buf is SCREEN_W x SCREEN_H, 8 bits/px, 0 = black .. 255 = white. Blocks until the panel finished.
+  // 1-bit modes threshold pure black/white and dither gray pixels; Gray quantises to 4 levels.
   void displayPush(const uint8_t* buf, Refresh mode);
   void displaySleep();
+  bool grayCapable();
   bool pollInput(RawInput& ev);       // non-blocking
 
   void frontlight(int level /*0..100*/, int warmth /*0 cool..100 warm*/);
   int batteryPercent();
+  bool charging();
   void deepSleep();                    // wake on power button
+  void restart();
+  ResetKind resetKind();
+  const char* resetReason();           // human readable
+  Persist& persist();
 
-  const char* fsRoot();                // SD mount point; all app paths are relative to it
+  const char* fsRoot();                // SD mount point ("" if not mounted)
+  bool sdMounted();
   bool wifiConnect(const char* ssid, const char* pass, uint32_t timeoutMs);
   bool wifiStartAP(const char* ssid);  // setup mode for the companion app
   void wifiOff();
   bool wifiUp();
+  bool wifiAP();
   std::string ipAddress();
   void mdnsAdvertise(const char* hostname, uint16_t port);
-  // HTTP(S) GET into out, at most maxBytes. Returns HTTP status, or <0 on network error.
   int httpGet(const std::string& url, std::string& out, size_t maxBytes);
-  void log(const char* fmt, ...);
-  std::string logTail();               // recent log lines for /api/log
-}
-namespace hal {
-  // configure the next std::thread created by this thread (ESP32: stack size + core pinning)
   void prepareThread(size_t stackBytes, int core);
-  // connect using saved credentials if not up; returns wifiUp()
-  bool netEnsure();
+  void serialWrite(const char* s);    // raw line to USB serial (logging sink)
+  bool serialHost();                   // a serial monitor is attached
+  size_t freeHeap();
+  size_t freePsram();
+  std::string touchDiag();
 }

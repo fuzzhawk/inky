@@ -1,8 +1,10 @@
-// X4 Pro HAL (Arduino-ESP32 on ESP32-S3R8). Display/touch/buttons follow board.h; see docs/BRINGUP.md.
+// X4 Pro HAL (Arduino-ESP32 3.x on ESP32-S3R8). Pins in board.h; bring-up history in docs/BRINGUP.md.
 #ifndef INKY_SIM
 #include "../hal.h"
-#include "../logbuf.h"
+#include "../panel.h"
+#include "../../core/log.h"
 #include "board.h"
+#include "gray_lut.h"
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -15,70 +17,41 @@
 #include <esp_pthread.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
+#include <esp_attr.h>
 #include <time.h>
 #include <sys/time.h>
-#include <stdarg.h>
 #include <deque>
 #include <mutex>
+#include <string.h>
 #ifndef INKY_BUILD
 #define INKY_BUILD ""
 #endif
-#include <string.h>
 
-std::string inkyCfg(const char* k);   // main_esp32.cpp
-static LogBuf g_log;
 static SPIClass epdSpi(HSPI);
-static uint8_t g_rot[800 / 8 * 480];      // panel-native buffer (landscape)
-static bool g_epdAsleep = true, g_haveOld = false;
+static uint8_t g_p1[800 / 8 * 480], g_p2[800 / 8 * 480];   // panel-native planes (landscape, 1 = white)
+static bool g_epdAsleep = true, g_haveOld = false, g_sd = false, g_ap = false;
 static std::deque<RawInput> g_in;
+RTC_NOINIT_ATTR static Persist g_persist;
 
-// ---------------- e-paper: SSD1677 or UC81xx, detected at boot ----------------
-enum class Ctl { Ssd, Uc };
-static Ctl g_ctl = Ctl::Uc;
-static bool busyNow() { return digitalRead(EPD_BUSY) == (g_ctl == Ctl::Ssd ? HIGH : LOW); }   // SSD: BUSY high; UC: BUSY_N low
+// ---------------- e-paper: UC8279, as wired on the X4 Pro ----------------
+// Following the FreeInk SDK's Uc8279X4Driver: the controller is set to 800x600 and the 480 visible gate rows start
+// at row 120; 0xE1 0x02 sets the gate-scan order. 1 = white in both RAM planes.
 static uint32_t g_lastBusyMs = 0;
+static bool busyNow() { return digitalRead(EPD_BUSY) == LOW; }   // BUSY_N
 static void epdWait(uint32_t timeout = 10000) {
-  uint32_t t = millis(); delay(1); while (busyNow() && millis() - t < timeout) delay(1);
+  uint32_t t = millis(); delay(1); while (busyNow() && millis() - t < timeout) { delay(1); if (((millis() - t) & 1023) == 0) esp_task_wdt_reset(); }
   g_lastBusyMs = millis() - t;
-  if (g_lastBusyMs >= timeout) hal::log("epd: BUSY timeout after %u ms (BUSY pin reads %d)", (unsigned)g_lastBusyMs, digitalRead(EPD_BUSY));
+  if (g_lastBusyMs >= timeout) LOGE("epd", "BUSY timeout after %u ms (BUSY pin reads %d)", (unsigned)g_lastBusyMs, digitalRead(EPD_BUSY));
 }
 static void epdCmd(uint8_t c) { digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); epdSpi.transfer(c); digitalWrite(EPD_CS, HIGH); }
 static void epdData(const uint8_t* d, size_t n) { digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); epdSpi.writeBytes(d, n); digitalWrite(EPD_CS, HIGH); }
 static void epdData1(uint8_t b) { epdData(&b, 1); }
-static void epdReset() { digitalWrite(EPD_RST, HIGH); delay(10); digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); }
-// After reset, an idle SSD1677 holds BUSY low and an idle UC81xx holds BUSY_N high.
-static Ctl epdDetect() {
-  std::string force = inkyCfg("epd");
-  if (force == "ssd") return Ctl::Ssd;
-  if (force == "uc") return Ctl::Uc;
-  epdReset(); uint32_t t = millis(); int hi = 0, n = 0;
-  while (millis() - t < 100) { hi += digitalRead(EPD_BUSY); n++; delay(2); }
-  return hi * 2 > n ? Ctl::Uc : Ctl::Ssd;
-}
-static void ssdInit() {
-  epdReset();
-  epdCmd(0x12); epdWait();                                   // SW reset
-  epdCmd(0x18); epdData1(0x80);                              // internal temperature sensor
-  epdCmd(0x0C); { uint8_t d[] = {0xAE, 0xC7, 0xC3, 0xC0, 0x40}; epdData(d, 5); }  // booster soft start
-  epdCmd(0x01); { uint8_t d[] = {(480 - 1) & 0xFF, (480 - 1) >> 8, 0x02}; epdData(d, 3); } // gates
-  epdCmd(0x3C); epdData1(0x01);                              // border
-  epdCmd(0x11); epdData1(0x03);                              // X+, Y+
-}
-static void ssdWindow() {
-  epdCmd(0x44); { uint8_t d[] = {0, 0, (800 - 1) & 0xFF, (800 - 1) >> 8}; epdData(d, 4); }
-  epdCmd(0x45); { uint8_t d[] = {0, 0, (480 - 1) & 0xFF, (480 - 1) >> 8}; epdData(d, 4); }
-  epdCmd(0x4E); { uint8_t d[] = {0, 0}; epdData(d, 2); }
-  epdCmd(0x4F); { uint8_t d[] = {0, 0}; epdData(d, 2); }
-}
-// UC8279 as wired on the X4 Pro, following the FreeInk SDK's Uc8279X4Driver: the controller is set to 800x600 and
-// the 480 visible gate rows start at row 120; 0xE1 0x02 sets the panel's gate-scan order. 1 = white in both planes.
-static bool g_ucOn = false;
-static const uint8_t kWhiteRow[100] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static void ucData(std::initializer_list<uint8_t> d) { for (uint8_t b : d) epdData1(b); }
+static void epdReset() { digitalWrite(EPD_RST, HIGH); delay(10); digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); }
+static bool g_ucOn = false;
+static uint8_t kWhiteRow[100];
 static void ucInit() {
   epdReset(); delay(50);
   epdCmd(0x00); ucData({0x37, 0x48});                 // panel setting
@@ -87,7 +60,7 @@ static void ucInit() {
   epdCmd(0x03); epdData1(0x00);                       // power off sequence
   epdCmd(0x30); epdData1(0x09);                       // PLL
   epdCmd(0xE1); epdData1(0x02);                       // gate scan order
-  g_ucOn = false;
+  g_ucOn = false; g_epdAsleep = false;
 }
 static void ucPowerOn() { if (g_ucOn) return; epdCmd(0x04); epdWait(); epdCmd(0x82); epdData1(0x14); g_ucOn = true; }
 static void ucPlane(uint8_t cmd, const uint8_t* img) {   // img: 480 rows x 100 bytes, 1 = white; null = all white
@@ -95,46 +68,52 @@ static void ucPlane(uint8_t cmd, const uint8_t* img) {   // img: 480 rows x 100 
   for (int r = 0; r < 600; r++) epdSpi.writeBytes(img && r >= 120 ? img + (r - 120) * 100 : kWhiteRow, 100);
   digitalWrite(EPD_CS, HIGH);
 }
-static void epdInit() { if (g_ctl == Ctl::Ssd) ssdInit(); else ucInit(); g_epdAsleep = false; }
-// portrait 480x800 (1 = black) -> panel rows (1 = white). Panel column 0 is the top of the portrait screen (confirmed);
-// EPD_ROW0_LEFT says which edge panel row 0 is on.
-static void rotate(const uint8_t* src) {
-  memset(g_rot, 0xFF, sizeof g_rot);
+// portrait 480x800, 8 bits/px -> panel planes. Panel column 0 is the top of the portrait screen and panel row 0 its
+// right edge (confirmed by the probe's test pattern): X = py, Y = 479 - px.
+static void convert(const uint8_t* src, bool gray) {
+  memset(g_p1, 0xFF, sizeof g_p1); if (gray) memset(g_p2, 0xFF, sizeof g_p2);
   for (int py = 0; py < 800; py++) {
-    const uint8_t* row = src + py * 60;
-    for (int bx = 0; bx < 60; bx++) {
-      uint8_t b = row[bx]; if (!b) continue;
-      for (int k = 0; k < 8; k++) if (b & (0x80 >> k)) {
-        int px = bx * 8 + k; int X = py, Y = EPD_ROW0_LEFT ? px : 479 - px;
-        g_rot[Y * 100 + (X >> 3)] &= ~(0x80 >> (X & 7));
-      }
+    const uint8_t* row = src + py * 480; int xb = py >> 3; uint8_t xm = 0x80 >> (py & 7);
+    for (int px = 0; px < 480; px++) {
+      uint8_t v = row[px]; if (v == 255) continue;
+      int Y = EPD_ROW0_LEFT ? px : 479 - px; size_t at = Y * 100 + xb;
+      if (!gray) { if (panel::black(v, px, py)) g_p1[at] &= ~xm; continue; }
+      uint8_t lv = panel::level4(v, px, py);          // wire codes (DTM1, DTM2): black 00, dark 01, light 10, white 11
+      if (!(lv & 2)) g_p1[at] &= ~xm;
+      if (!(lv & 1)) g_p2[at] &= ~xm;
     }
   }
 }
+static void grayRefresh() {
+  ucPlane(0x10, g_p1); ucPlane(0x13, g_p2);
+  epdCmd(0x00); ucData({0x37, 0x48});                 // REG=1: external LUTs
+  for (int i = 0; i < 5; i++) { epdCmd(graylut::kReg[i]); epdData(graylut::kBank.data[i], graylut::LEN); }
+  epdCmd(0x50); epdData1(0x97);
+  ucPowerOn();
+  epdCmd(0x00); ucData({0x37, 0x48});                 // PON reloads MTP settings: rewrite PSR before DRF
+  epdCmd(0x12); epdWait(15000);
+  // leave both planes holding the black/white base (DTM1 = light or white) so the next forced-full refresh starts coherent
+  ucPlane(0x10, g_p1); ucPlane(0x13, g_p1);
+}
 namespace hal {
+bool grayCapable() { return true; }
 void displayPush(const uint8_t* buf, Refresh m) {
   static int pushes = 0; uint32_t t0 = millis();
-  if (g_epdAsleep) { epdInit(); g_haveOld = false; if (pushes < 3) log("epd: init done in %u ms", (unsigned)(millis() - t0)); }
-  rotate(buf);
-  if (m != Refresh::Full && !g_haveOld) m = Refresh::Full;
-  if (g_ctl == Ctl::Ssd) {
-    if (m == Refresh::Fast) { epdCmd(0x1A); { uint8_t d[] = {0x6E, 0x00}; epdData(d, 2); } }   // pretend hot panel -> shortest OTP waveform (EXPERIMENTAL)
-    else { epdCmd(0x18); epdData1(0x80); }
-    ssdWindow(); epdCmd(0x24); epdData(g_rot, sizeof g_rot);
-    if (m == Refresh::Full) { ssdWindow(); epdCmd(0x26); epdData(g_rot, sizeof g_rot); }
-    epdCmd(0x22); epdData1(m == Refresh::Full ? 0xF7 : m == Refresh::Partial ? 0xFC : 0xDC);  // FC/DC: differential (mode 2) update
-    epdCmd(0x20); epdWait(m == Refresh::Full ? 6000 : 3000);
-    ssdWindow(); epdCmd(0x26); epdData(g_rot, sizeof g_rot);   // remember as "old" image for next differential update
-  } else {
-    ucPlane(0x13, g_rot);
+  if (g_epdAsleep) { ucInit(); g_haveOld = false; }
+  if (m != Refresh::Full && m != Refresh::Gray && !g_haveOld) m = Refresh::Full;
+  convert(buf, m == Refresh::Gray);
+  uint32_t tc = millis() - t0;
+  if (m == Refresh::Gray) grayRefresh();
+  else {
+    ucPlane(0x13, g_p1);
     if (m == Refresh::Full) {
       ucPlane(0x10, nullptr);                                       // white baseline
       epdCmd(0x50); epdData1(0x97); epdCmd(0xE0); epdData1(0x02); epdCmd(0xE5); epdData1(0x1E);
       ucPowerOn();
-      epdCmd(0x00); ucData({0x17, 0x48});
+      epdCmd(0x00); ucData({0x17, 0x48});                           // REG=0: the panel's own (OTP) waveform
       epdCmd(0x12); epdWait(15000);
     } else {
-      // differential update over the visible window with a fixed "hot" temperature (0x5A), as FreeInk does for fast refresh
+      // differential update with a fixed "hot" temperature (0x5A), as FreeInk does for fast refresh
       epdCmd(0x50); epdData1(0xD7); epdCmd(0xE0); epdData1(0x02); epdCmd(0xE5); epdData1(0x5A);
       epdCmd(0x03); epdData1(0x00); epdCmd(0xE1); epdData1(0x02);
       ucPowerOn();
@@ -143,15 +122,14 @@ void displayPush(const uint8_t* buf, Refresh m) {
       epdCmd(0x12); epdWait(8000);
       epdCmd(0x92);
     }
-    ucPlane(0x10, g_rot);                                           // displayed frame becomes "old" for the next update
+    ucPlane(0x10, g_p1);                                            // displayed frame becomes "old" for the next update
   }
-  g_haveOld = true;
-  if (pushes++ < 20) log("epd: push %d mode %d took %u ms (last BUSY wait %u ms)", pushes, (int)m, (unsigned)(millis() - t0), (unsigned)g_lastBusyMs);
+  g_haveOld = m != Refresh::Gray;
+  const char* names[] = {"full", "partial", "fast", "gray"};
+  if (pushes++ < 30 || g_lastBusyMs > 5000) LOGD("epd", "%s refresh %u ms (convert %u, panel busy %u)", names[(int)m], (unsigned)(millis() - t0), (unsigned)tc, (unsigned)g_lastBusyMs);
 }
 void displaySleep() {
-  if (g_ctl == Ctl::Ssd) { epdCmd(0x10); epdData1(0x01); }
-  else { if (g_ucOn) { epdCmd(0x02); epdWait(); } epdCmd(0x07); epdData1(0xA5); g_ucOn = false; }
-  g_epdAsleep = true;
+  if (g_ucOn) { epdCmd(0x02); epdWait(); } epdCmd(0x07); epdData1(0xA5); g_ucOn = false; g_epdAsleep = true;
 }
 }
 
@@ -202,7 +180,7 @@ static void touchDump(const char* when) {
   bool a = i2cRead(TP_ADDR, 0x8040, true, &cmd, 1);
   bool b = i2cRead(TP_ADDR, 0x8047, true, cfg, 93) && i2cRead(TP_ADDR, 0x8047 + 93, true, cfg + 93, 93);   // 0x8047..0x8100
   uint8_t sum = 0; for (int i = 0; i < 184; i++) sum += cfg[i]; sum = (uint8_t)(~sum + 1);
-  hal::log("touch %s: cmd %s0x%02X, config %s v%d %dx%d max %d sw1 0x%02X sw2 0x%02X, checksum %s (0x%02X vs 0x%02X), INT %d",
+  LOGI("touch", "%s: cmd %s0x%02X, config %s v%d %dx%d max %d sw1 0x%02X sw2 0x%02X, checksum %s (0x%02X vs 0x%02X), INT %d",
            when, a ? "" : "?", cmd, b ? "read" : "UNREADABLE", cfg[0], cfg[1] | cfg[2] << 8, cfg[3] | cfg[4] << 8, cfg[5], cfg[6], cfg[7],
            sum == cfg[184] ? "ok" : "BAD", cfg[184], sum, digitalRead(TP_INT));
 }
@@ -214,7 +192,7 @@ static void touchRecover(const char* why) {
   touchPower();
   i2cStart();
   uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4);
-  hal::log("touch: recovered (%s; bus was %s); controller %s", why, stuck ? "stuck" : "idle", ok ? "answers" : "still silent");
+  LOGW("touch", "recovered (%s; bus was %s); controller %s", why, stuck ? "stuck" : "idle", ok ? "answers" : "still silent");
   g_td.recovers++; i2cWrite16(TP_ADDR, 0x8040, 0); touchDump("after recovery");
 }
 static void touchPoll() {
@@ -246,9 +224,9 @@ static void touchPoll() {
   if (n > 0) {
     // GT911 reports portrait coordinates (x 0..479, y 0..799) like our framebuffer. Flips are set at bring-up.
     int x = p[1] | (p[2] << 8), y = p[3] | (p[4] << 8);
-    if (!g_touchDown) hal::log("touch down %d,%d", x, y);
+    if (!g_touchDown) LOGD("touch", "down %d,%d", x, y);
     r.x = x; r.y = y; r.kind = g_touchDown ? RawInput::TouchMove : RawInput::TouchDown; g_touchDown = true; g_in.push_back(r);
-  } else if (g_touchDown) { g_touchDown = false; hal::log("touch up"); r.kind = RawInput::TouchUp; if (!g_in.empty()) { r.x = g_in.back().x; r.y = g_in.back().y; } g_in.push_back(r); }
+  } else if (g_touchDown) { g_touchDown = false; LOGD("touch", "up"); r.kind = RawInput::TouchUp; if (!g_in.empty()) { r.x = g_in.back().x; r.y = g_in.back().y; } g_in.push_back(r); }
 }
 // ---------------- buttons ----------------
 static Btn g_btn = Btn::None;
@@ -261,7 +239,7 @@ static void buttonsPoll() {
   else if (pressed(BTN_NEXT)) b = Btn::Down;
   else if (pressed(BTN_PREV)) b = Btn::Up;
   if (b != g_btn) {
-    hal::log("button %d -> %d", (int)g_btn, (int)b);
+    LOGD("input", "button %d -> %d", (int)g_btn, (int)b);
     RawInput r; r.t = millis();
     if (g_btn != Btn::None) { r.kind = RawInput::BtnUp; r.btn = g_btn; g_in.push_back(r); }
     if (b != Btn::None) { r.kind = RawInput::BtnDown; r.btn = b; g_in.push_back(r); }
@@ -269,49 +247,54 @@ static void buttonsPoll() {
   }
 }
 
+
 namespace hal {
 void init() {
+  memset(kWhiteRow, 0xFF, sizeof kWhiteRow);
   for (int p : {PWR_RAIL, EPD_RST, SD_PWR, TP_PWR}) gpio_hold_dis((gpio_num_t)p);   // released after a deep-sleep wake
   gpio_deep_sleep_hold_dis();
   pinMode(PWR_RAIL, OUTPUT); digitalWrite(PWR_RAIL, HIGH); delay(10);    // peripheral power first
   Serial.begin(115200);
-  { uint32_t t = millis(); while (!Serial && millis() - t < 2000) delay(10); }   // give the monitor a moment to attach
-  log("boot: inky build %s (%s), reset reason %d, wake cause %d", INKY_BUILD[0] ? INKY_BUILD : "local", __DATE__ " " __TIME__, (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
+  { uint32_t t = millis(); while (!Serial && millis() - t < 1500) delay(10); }   // give a monitor a moment to attach
+  // task watchdog on the main loop: if it stops for 30 s (a native hang, not a script: scripts have their own
+  // 4 s watchdog) the chip resets and the crash report names what it was doing
+  esp_task_wdt_config_t wc = {30000, 0, true};
+  if (esp_task_wdt_reconfigure(&wc) != ESP_OK) esp_task_wdt_init(&wc);
+  esp_task_wdt_add(nullptr);
+  LOGI("boot", "inky %s, build %s (%s), wake cause %d", "2.0.0", INKY_BUILD[0] ? INKY_BUILD : "local", __DATE__ " " __TIME__, (int)esp_sleep_get_wakeup_cause());
   pinMode(EPD_CS, OUTPUT); pinMode(EPD_DC, OUTPUT); pinMode(EPD_RST, OUTPUT); pinMode(EPD_BUSY, INPUT);
   digitalWrite(EPD_CS, HIGH);
   epdSpi.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS); epdSpi.beginTransaction(SPISettings(EPD_SPI_HZ, MSBFIRST, SPI_MODE0));
-  log("boot: spi up");
   touchPower();
-  if (i2cRecover()) log("boot: I2C bus was stuck, recovered");
+  if (i2cRecover()) LOGW("boot", "I2C bus was stuck, recovered");
   i2cStart();
   { uint8_t t[7]; auto bcd = [](uint8_t v) { return (v >> 4) * 10 + (v & 15); };
     if (i2cRead(RTC_ADDR, 0x02, false, t, 7) && !(t[0] & 0x80)) {
       struct tm tm = {}; tm.tm_sec = bcd(t[0] & 0x7F); tm.tm_min = bcd(t[1] & 0x7F); tm.tm_hour = bcd(t[2] & 0x3F);
       tm.tm_mday = bcd(t[3] & 0x3F); tm.tm_mon = bcd(t[5] & 0x1F) - 1; tm.tm_year = 100 + bcd(t[6]);
       struct timeval tv = {mktime(&tm), 0}; settimeofday(&tv, nullptr);
-    } }
-  { uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4); log("boot: i2c up, rtc set, touch %s %c%c%c", ok ? "ok" : "NO ANSWER", id[0], id[1], id[2]);
-    if (ok) { i2cWrite16(TP_ADDR, 0x8040, 0); touchDump("at boot"); } }
+    } else LOGW("boot", "clock chip time not valid (set it by connecting to Wi-Fi once)"); }
+  { uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4);
+    if (ok) { i2cWrite16(TP_ADDR, 0x8040, 0); touchDump("at boot"); } else LOGE("boot", "touch controller not answering"); }
   for (int p : {BTN_POWER, BTN_NEXT, BTN_PREV}) if (p >= 0) pinMode(p, INPUT);   // external pull-ups on the board
-  log("boot: buttons power=%d next=%d prev=%d (1 = released)", digitalRead(BTN_POWER), digitalRead(BTN_NEXT), digitalRead(BTN_PREV));
+  pinMode(CHG_STAT, INPUT_PULLUP);
   ledcAttach(FL_WARM_PIN, FL_PWM_HZ, FL_PWM_BITS); ledcAttach(FL_COOL_PIN, FL_PWM_HZ, FL_PWM_BITS);
   ledcWrite(FL_WARM_PIN, 0); ledcWrite(FL_COOL_PIN, 0);
-  // SD: power-cycle the slot for each attempt, 1-bit SDMMC
-  pinMode(SD_PWR, OUTPUT); bool sd = false;
+  pinMode(SD_PWR, OUTPUT);
   SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0);
-  for (int i = 0; i < 3 && !sd; i++) {
+  for (int i = 0; i < 3 && !g_sd; i++) {   // power-cycle the slot for each attempt, 1-bit SDMMC
     digitalWrite(SD_PWR, HIGH); delay(50); digitalWrite(SD_PWR, LOW); delay(50);
-    sd = SD_MMC.begin("/sd", true, false, SD_KHZ);
+    g_sd = SD_MMC.begin("/sd", true, false, SD_KHZ);
   }
-  log(sd ? "boot: SD mounted, %u MB" : "boot: SD mount FAILED", sd ? (unsigned)(SD_MMC.cardSize() >> 20) : 0u);
-  g_ctl = epdDetect();   // after the SD mount: reads the optional "epd=ssd|uc" override from settings
-  log("boot: display controller %s (BUSY reads %d)", g_ctl == Ctl::Ssd ? "SSD1677" : "UC81xx", digitalRead(EPD_BUSY));
-  log("inky up. display %s, PSRAM %u KB free", g_ctl == Ctl::Ssd ? "SSD1677" : "UC81xx", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+  if (g_sd) LOGI("boot", "SD card %u MB", (unsigned)(SD_MMC.cardSize() >> 20)); else LOGE("boot", "SD card not mounted");
+  LOGI("boot", "PSRAM %u KB free, heap %u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 }
 uint32_t millis() { return ::millis(); }
 void delayMs(uint32_t ms) { ::delay(ms); }
-void* bigAlloc(size_t n) { void* p = heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM); return p ? p : calloc(1, n); }
+void* bigAlloc(size_t n) { void* p = heap_caps_calloc(1, n ? n : 1, MALLOC_CAP_SPIRAM); return p ? p : calloc(1, n ? n : 1); }
+void* bigRealloc(void* p, size_t n) { void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); return q ? q : realloc(p, n); }
 void bigFree(void* p) { free(p); }
+void feedWatchdog() { esp_task_wdt_reset(); }
 std::string touchDiag() {
   char b[120]; snprintf(b, sizeof b, "touch reads %u ok/%u fail, ready %u, points %u, INT low %u, st 0x%02X, recovers %u",
                         g_td.ok, g_td.fail, g_td.ready, g_td.points, g_td.intLow, g_td.lastSt, g_td.recovers);
@@ -319,7 +302,7 @@ std::string touchDiag() {
 }
 bool pollInput(RawInput& ev) { touchPoll(); buttonsPoll(); if (g_in.empty()) return false; ev = g_in.front(); g_in.pop_front(); return true; }
 void frontlight(int level, int warmth) {
-  // perceptual curve: level^3 gives very fine steps at the dim end (1% ~ 1/16384 duty)
+  // perceptual curve: level^3 gives very fine steps at the dim end
   float l = level / 100.f; uint32_t full = (1u << FL_PWM_BITS) - 1; uint32_t d = (uint32_t)(l * l * l * full);
   if (level > 0 && d < 1) d = 1;
   ledcWrite(FL_WARM_PIN, d * warmth / 100); ledcWrite(FL_COOL_PIN, d * (100 - warmth) / 100);
@@ -330,10 +313,11 @@ int batteryPercent() {
   if (cached < 0 || millis() - at > 30000) { uint8_t soc; at = millis(); if (i2cRead(GAUGE_ADDR, 0x04, false, &soc, 1) && soc <= 100) cached = soc; }
   return cached < 0 ? 100 : cached;
 }
+bool charging() { return digitalRead(CHG_STAT) == LOW; }   // polarity unconfirmed (docs/BRINGUP.md)
 void deepSleep() {
-  log("deep sleep requested");
+  LOGI("power", "deep sleep");
 #if !BOARD_VERIFIED
-  log("deep sleep skipped: board.h not verified (BOARD_VERIFIED 0)"); return;
+  LOGW("power", "deep sleep skipped: board.h not verified"); return;
 #endif
   WiFi.mode(WIFI_OFF);
   hal::frontlight(0, 0); displaySleep();
@@ -341,26 +325,61 @@ void deepSleep() {
   for (int p : {PWR_RAIL, EPD_RST, SD_PWR, TP_PWR}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); gpio_hold_en((gpio_num_t)p); }
   gpio_deep_sleep_hold_en();
   esp_sleep_enable_ext0_wakeup((gpio_num_t)BTN_POWER, 0);
-  while (digitalRead(BTN_POWER) == LOW) delay(10);
+  while (digitalRead(BTN_POWER) == LOW) { delay(10); esp_task_wdt_reset(); }
   esp_deep_sleep_start();
 }
+void restart() { esp_restart(); }
+ResetKind resetKind() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return ResetKind::PowerOn;
+    case ESP_RST_SW: return ResetKind::Software;
+    case ESP_RST_DEEPSLEEP: return ResetKind::DeepSleepWake;
+    case ESP_RST_PANIC: case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return ResetKind::Crash;
+    case ESP_RST_BROWNOUT: return ResetKind::Brownout;
+    default: return ResetKind::Other;
+  }
+}
+const char* resetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on"; case ESP_RST_SW: return "software restart"; case ESP_RST_DEEPSLEEP: return "wake from sleep";
+    case ESP_RST_PANIC: return "crash (panic/exception)"; case ESP_RST_INT_WDT: return "crash (interrupt watchdog)";
+    case ESP_RST_TASK_WDT: return "crash (main loop stopped for 30 s)"; case ESP_RST_WDT: return "crash (watchdog)";
+    case ESP_RST_BROWNOUT: return "brownout (battery too low?)"; case ESP_RST_EXT: return "reset button"; case ESP_RST_USB: return "USB reset";
+    default: return "unknown";
+  }
+}
+Persist& persist() { return g_persist; }
 const char* fsRoot() { return "/sd"; }
+bool sdMounted() { return g_sd; }
+static void rtcFromNtp() {
+  // after an NTP sync, store the time in the clock chip so it survives power-off
+  uint32_t t0 = ::millis(); while (time(nullptr) < 1700000000 && ::millis() - t0 < 4000) delay(100);
+  time_t now = time(nullptr); if (now < 1700000000) return;
+  struct tm tm; gmtime_r(&now, &tm); auto b = [](int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); };
+  std::lock_guard<std::recursive_mutex> lk(g_i2c);
+  Wire.beginTransmission(RTC_ADDR); Wire.write(0x02);
+  Wire.write(b(tm.tm_sec)); Wire.write(b(tm.tm_min)); Wire.write(b(tm.tm_hour)); Wire.write(b(tm.tm_mday)); Wire.write(b(tm.tm_wday));
+  Wire.write(b(tm.tm_mon + 1)); Wire.write(b(tm.tm_year % 100));
+  if (Wire.endTransmission() == 0) LOGI("time", "clock set from the network");
+}
 bool wifiConnect(const char* ssid, const char* pass, uint32_t timeoutMs) {
   if (WiFi.status() == WL_CONNECTED) return true;
   WiFi.mode(WIFI_STA); WiFi.begin(ssid, pass);
-  uint32_t t = ::millis(); while (WiFi.status() != WL_CONNECTED && ::millis() - t < timeoutMs) delay(100);
-  if (WiFi.status() == WL_CONNECTED) { configTime(0, 0, "pool.ntp.org", "time.google.com"); return true; }
-  return false;
+  uint32_t t = ::millis(); while (WiFi.status() != WL_CONNECTED && ::millis() - t < timeoutMs) { delay(100); esp_task_wdt_reset(); }
+  if (WiFi.status() != WL_CONNECTED) { LOGW("net", "could not join %s (status %d)", ssid, (int)WiFi.status()); return false; }
+  g_ap = false; configTime(0, 0, "pool.ntp.org", "time.google.com"); rtcFromNtp();
+  return true;
 }
-bool wifiStartAP(const char* ssid) { WiFi.mode(WIFI_AP); return WiFi.softAP(ssid); }
-void wifiOff() { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); }
-bool wifiUp() { return WiFi.status() == WL_CONNECTED; }
+bool wifiStartAP(const char* ssid) { WiFi.mode(WIFI_AP); g_ap = WiFi.softAP(ssid); return g_ap; }
+void wifiOff() { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); g_ap = false; }
+bool wifiUp() { return WiFi.status() == WL_CONNECTED || g_ap; }
+bool wifiAP() { return g_ap; }
 std::string ipAddress() { return (WiFi.getMode() == WIFI_AP ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str(); }
 void mdnsAdvertise(const char* host, uint16_t port) { if (MDNS.begin(host)) { MDNS.addService("inky", "tcp", port); MDNS.addService("http", "tcp", port); } }
 int httpGet(const std::string& url, std::string& out, size_t maxBytes) {
-  WiFiClientSecure tls; tls.setInsecure();   // TODO: use the Mozilla CA bundle (CONFIG_MBEDTLS_CERTIFICATE_BUNDLE)
+  WiFiClientSecure tls; tls.setInsecure();   // TODO: certificate bundle
   WiFiClient plain; HTTPClient http; http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); http.setTimeout(15000);
-  http.setUserAgent("inky/0.1 (e-ink reader)");
+  http.setUserAgent("inky/2 (e-ink reader)");
   bool ok = url.rfind("https", 0) == 0 ? http.begin(tls, url.c_str()) : http.begin(plain, url.c_str());
   if (!ok) return -1;
   int code = http.GET(); out.clear();
@@ -373,13 +392,10 @@ int httpGet(const std::string& url, std::string& out, size_t maxBytes) {
   }
   http.end(); return code;
 }
-void log(const char* fmt, ...) { char b[512]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); Serial.println(b); g_log.add(b); }
-std::string logTail() { return g_log.get(); }
 void prepareThread(size_t stack, int core) { esp_pthread_cfg_t c = esp_pthread_get_default_config(); c.stack_size = stack; c.pin_to_core = core; c.prio = 5; c.inherit_cfg = false; esp_pthread_set_cfg(&c); }
-bool netEnsure() {
-  if (wifiUp()) return true;
-  std::string ssid = inkyCfg("ssid"), pass = inkyCfg("pass");
-  return !ssid.empty() && wifiConnect(ssid.c_str(), pass.c_str(), 12000);
-}
+void serialWrite(const char* s) { if (Serial) Serial.print(s); }
+bool serialHost() { return (bool)Serial; }
+size_t freeHeap() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
+size_t freePsram() { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
 }
 #endif
