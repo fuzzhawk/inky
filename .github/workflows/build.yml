@@ -19,6 +19,8 @@ jobs:
           path: ~/.platformio
           key: pio-${{ hashFiles('firmware/platformio.ini') }}
       - run: pip install platformio esptool
+      - name: No thread_local in firmware (each ESP-IDF task reserves stack for all TLS; it broke boot once)
+        run: "! grep -rn 'thread_local' firmware/src --include=*.cpp --include=*.h"
       - name: Build firmware (16 MB, 8 MB) and probe
         working-directory: firmware
         run: pio run -e x4pro -e x4pro_8mb -e probe
