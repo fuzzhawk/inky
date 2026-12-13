@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the simulator, run the UI tour against an empty SD card, write screenshots and logs to ./out.
 # Fails if any check in the tour fails (expect-running, expect-no-errors) or the simulator crashes.
+# With compiled decks in $DECKS (deckc --out), also renders every card of every deck (contact sheets in
+# out/decks) and plays the interactive cards with test/play.txt.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; out="${1:-$here/out}"
 cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=RelWithDebInfo >/dev/null && cmake --build "$here/build" -j >/dev/null
@@ -14,4 +16,14 @@ tail -n 40 tour.txt
 if [ $rc -ne 0 ]; then echo "simulator tour FAILED (exit $rc); see sim.log"; tail -n 60 sim.log; exit 1; fi
 # errors other than the deliberate ones in the Fault injection group fail the run
 if grep -E "\] E " sim.log | grep -vE "card faults\.[0-9]" ; then echo "unexpected errors in sim.log"; exit 1; fi
+if [ -n "${DECKS:-}" ]; then
+  python3 "$here/../../tools/decktour.py" "$here/build/inky_sim" "$out/decks" $(ls -d "$DECKS"/*/ | grep -v "/test/$")
+  cd "$out/decks"
+  set +e
+  INKY_SD="$out/decks/sd" timeout 900 "$here/build/inky_sim" "$here/test/play.txt" > play.txt 2> play.log
+  rc=$?
+  set -e
+  grep -E "^(ok|FAIL)" play.txt
+  if [ $rc -ne 0 ]; then echo "deck play test FAILED (exit $rc)"; tail -n 40 play.log; exit 1; fi
+fi
 echo "screenshots in $out"

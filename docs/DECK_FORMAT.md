@@ -134,6 +134,7 @@ Rules:
 |---|---|
 | `id` | short id for jumps (`go: buzzer`). Defaults to the title in lowercase with hyphens. |
 | `source` | credit line shown at the foot of the group's last page. |
+| `style` | house style for every card in the group (overrides the deck style; a card can still override it). |
 
 ## 6. Card types
 
@@ -304,12 +305,16 @@ Design for one refresh a second: turn-based puzzles, slow cellular automata, a s
 | `mountains` | ridges | `seed` |
 | `sun` | a sun with a face | `face`, `rays` |
 | `figure` | a hooded figure | `lantern`, `facing=left` |
-| `grid` | a ruled grid | `rows` |
+| `grid` / `numbers` | columns of five-figure groups (a numbers-station message) | `seed`, `groups` |
+| `tiles` | a game board of squares, some filled | `rows`, `seed`, `fill=0.4` |
+| `roll` | a strip of punched piano roll | `rows` (tracks), `seed` |
+| `tape` | a reel-to-reel tape machine | |
 | `wheel` | a wheel of signs | `groups` |
 | `candle` | a candle | |
 | `tree` | a bare tree | `seed` |
 | `key` | a key | |
 | `hand` | an open hand | |
+| `ship` | a two-masted sailing ship | `sails=false` (bare masts), `facing=left` |
 
 ## 8. House styles
 

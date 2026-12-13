@@ -30,7 +30,9 @@ function M.new(info)
     local c = self:card()
     local st = self.cstate[c.id]
     if not st then st = self.saved[c.id] or {}; self.cstate[c.id] = st end
-    local style = c.style and ui.style(c.style, c.fonts) or (c.fonts and ui.style(self.deck.style, c.fonts)) or self.style
+    local stk = self:stack()
+    local sname = c.style or (stk and stk.style)        -- a card's style, else its group's, else the deck's
+    local style = sname and ui.style(sname, c.fonts) or (c.fonts and ui.style(self.deck.style, c.fonts)) or self.style
     local r = self:renderer(c)
     local chrome = r.chrome ~= false and c.chrome ~= false
     if r.chromeFor then chrome = chrome and r.chromeFor(c, {dir = self.deck.dir}) ~= false end

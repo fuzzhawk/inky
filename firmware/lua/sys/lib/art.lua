@@ -1,6 +1,6 @@
 -- art: procedural motifs for cards and comic panels, drawn with gfx into a box.
 -- art.draw(kind, x, y, w, h, opts)   opts.seed (number or string), opts.color, opts.bg
--- kinds: sigil moon stars waves eye tower door spiral radio mountains sun figure grid wheel candle tree hand key
+-- kinds: sigil moon stars waves eye tower ship tiles roll tape numbers(grid) door spiral radio mountains sun figure grid wheel candle tree hand key
 local ui = require("ui")
 local art = {}
 local sin, cos, pi, floor = math.sin, math.cos, math.pi, math.floor
@@ -104,6 +104,38 @@ function art.tower(x, y, w, h, o)
   if o.lightning then gfx.poly({x + w - 20, y, x + w // 2 + 30, top - 30, x + w // 2 + 46, top - 30, x + w // 2 + 10, top + 30}, c, true) end
   gfx.line(x, y + h - 1, x + w, y + h - 1, c, 3)
 end
+-- ship: a two-masted sailing ship on a swell. o.sails = false for bare masts (abandoned), o.facing = "left"
+function art.ship(x, y, w, h, o)
+  local c = o.color or 0
+  local flip = o.facing == "left"
+  local function X(fx) return flip and x + w - fx or x + fx end
+  local wl = y + h * 3 // 4                                     -- waterline
+  local hl, hr = w // 8, w * 7 // 8                             -- hull ends
+  gfx.poly({X(hl), wl - h // 12, X(hr + w // 16), wl - h // 10, X(hr - w // 14), wl + h // 14, X(hl + w // 14), wl + h // 14}, c, true)
+  gfx.line(X(hr), wl - h // 10, X(hr + w // 7), wl - h // 6, c, 2)                       -- bowsprit
+  local masts = {w * 3 // 8, w * 5 // 8}
+  for i, mx in ipairs(masts) do
+    local top = y + h // 10 + (i == 1 and h // 20 or 0)
+    gfx.line(X(mx), wl - h // 12, X(mx), top, c, 3)
+    for k = 0, 2 do
+      local yy = top + 6 + k * (wl - h // 8 - top) // 3
+      local sw = w // 7 - k * 2 + (k == 2 and w // 40 or 0)
+      gfx.line(X(mx - sw), yy, X(mx + sw), yy, c, 2)                                       -- yards
+      if o.sails ~= false then
+        local y2 = top + 6 + (k + 1) * (wl - h // 8 - top) // 3 - 6
+        gfx.poly({X(mx - sw), yy, X(mx + sw), yy, X(mx + sw - 3), y2, X(mx - sw + 3), y2}, c, false)
+        gfx.line(X(mx - sw + 3), y2, X(mx + sw - 3), y2, c, 1)
+      elseif k == 1 then
+        gfx.line(X(mx + sw), yy, X(mx + sw - 8), yy + h // 9, c, 1)                       -- a loose sheet
+      end
+    end
+    gfx.line(X(mx), top, X(i == 1 and hl or hr + w // 7), i == 1 and wl - h // 10 or wl - h // 6, c, 1)   -- stays
+  end
+  for k = 0, 2 do                                                                          -- swell
+    local yy = wl + h // 14 + 6 + k * 10
+    for xx = x, x + w - 24, 24 do gfx.line(xx, yy + (k % 2) * 3, xx + 12, yy - 4 + (k % 2) * 3, c, 1); gfx.line(xx + 12, yy - 4 + (k % 2) * 3, xx + 24, yy + (k % 2) * 3, c, 1) end
+  end
+end
 function art.door(x, y, w, h, o)
   local c = o.color or 0
   local dw, dh = w // 2, h * 3 // 4; local dx, dy = x + (w - dw) // 2, y + h - dh
@@ -183,6 +215,60 @@ function art.grid(x, y, w, h, o)       -- numbers-station groups
     yy = yy + lh
   end
 end
+art.numbers = art.grid
+
+-- tiles: a game board of rows x rows squares, some filled (o.rows, o.seed, o.fill 0..1)
+function art.tiles(x, y, w, h, o)
+  local c, n = o.color or 0, math.max(2, math.min(12, tonumber(o.rows) or 5))
+  local r = ui.rng(seedOf(o.seed or n))
+  local cs = math.min(w, h) // n; local ox, oy = x + (w - cs * n) // 2, y + (h - cs * n) // 2
+  local pad = math.max(2, cs // 10)
+  for j = 0, n - 1 do for i = 0, n - 1 do
+    local filled = r() < (o.fill or 0.4)
+    gfx.rrect(ox + i * cs + pad, oy + j * cs + pad, cs - 2 * pad, cs - 2 * pad, math.max(2, cs // 6), c, filled)
+    if not filled then gfx.rrect(ox + i * cs + pad, oy + j * cs + pad, cs - 2 * pad, cs - 2 * pad, math.max(2, cs // 6), c, false, 2) end
+  end end
+end
+
+-- roll: a strip of punched piano roll, holes in runs like notes (o.seed, o.rows = tracks)
+function art.roll(x, y, w, h, o)
+  local c = o.color or 0; local r = ui.rng(seedOf(o.seed))
+  local tracks = math.max(6, math.min(40, tonumber(o.rows) or 18))
+  local th = h // tracks
+  gfx.rect(x + 2, y, w - 4, h, c, 2)
+  for k = 0, (w - 16) // 14 do gfx.circle(x + 10 + k * 14, y + 5, 2, c, true); gfx.circle(x + 10 + k * 14, y + h - 6, 2, c, true) end
+  for t = 1, tracks - 2 do
+    local yy = y + t * th + th // 4
+    local xx = x + 8 + r(40)
+    while xx < x + w - 24 do
+      local len = 6 + r(5) * 8
+      if xx + len > x + w - 10 then break end
+      gfx.fill(xx, yy, len, math.max(2, th // 2), c)
+      xx = xx + len + 10 + r(60)
+    end
+  end
+end
+
+-- tape: a reel-to-reel tape machine, two reels and the tape path between them
+function art.tape(x, y, w, h, o)
+  local c = o.color or 0
+  local R = math.min(w // 5, h // 3)
+  local cy = y + R + 8
+  for _, cx in ipairs({x + w // 2 - R - 14, x + w // 2 + R + 14}) do
+    gfx.circle(cx, cy, R, c, false, 3); gfx.circle(cx, cy, R * 6 // 10, c, true); gfx.circle(cx, cy, R // 6, 255, true)
+    for k = 0, 2 do
+      local a = k * 2 * pi / 3
+      gfx.circle(cx + floor(cos(a) * R * 0.8), cy + floor(sin(a) * R * 0.8), R // 8, c, false, 2)
+    end
+  end
+  local hy = cy + R + 26
+  gfx.fill(x + w // 2 - 22, hy - 8, 44, 18, c)                                     -- the heads
+  gfx.line(x + w // 2 - R - 14 - R, cy, x + w // 2 - 60, hy + 6, c, 2)
+  gfx.line(x + w // 2 - 60, hy + 6, x + w // 2 + 60, hy + 6, c, 2)
+  gfx.line(x + w // 2 + 60, hy + 6, x + w // 2 + R + 14 + R, cy, c, 2)
+  gfx.circle(x + w // 2 - 60, hy + 6, 6, c, false, 2); gfx.circle(x + w // 2 + 60, hy + 6, 6, c, false, 2)
+end
+
 function art.wheel(x, y, w, h, o)
   local c = o.color or 0; local cx, cy = x + w // 2, y + h // 2; local R = math.min(w, h) // 2 - 8
   gfx.circle(cx, cy, R, c, false, 3); gfx.circle(cx, cy, R - 16, c, false, 1); gfx.circle(cx, cy, R // 5, c, false, 2)

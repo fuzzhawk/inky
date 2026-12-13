@@ -73,8 +73,12 @@ jobs:
       - run: pip install pillow
       - name: Deck sources parse (no network needed)
         run: for f in decks/*/*.deck.md; do python3 tools/deckc.py "$f" --check; done
-      - name: Simulator tour (every test-deck card, fault injection, shell screens)
-        run: firmware/sim/smoke.sh "$PWD/sim-out"
+      - name: Compile the decks (fetches and dithers their pictures)
+        run: python3 tools/deckc.py decks/*/*.deck.md --out decks-out --index
+      - name: Simulator tour, every card of every deck, and the deck play test
+        run: DECKS="$PWD/decks-out" firmware/sim/smoke.sh "$PWD/sim-out"
+      - uses: actions/upload-artifact@v4
+        with: { name: decks, path: decks-out }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -83,6 +87,8 @@ jobs:
             sim-out/*.png
             sim-out/*.log
             sim-out/tour.txt
+            sim-out/decks/*-sheet-*.png
+            sim-out/decks/play*
 
   android:
     runs-on: ubuntu-latest
@@ -98,7 +104,7 @@ jobs:
         with: { name: inky-companion-apk, path: android/app/build/outputs/apk/debug/*.apk }
 
   flasher-site:
-    needs: [firmware, firmware-gen1, android]
+    needs: [firmware, firmware-gen1, android, simulator]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,12 +114,9 @@ jobs:
         with: { name: inky-firmware-gen1, path: site/firmware }
       - uses: actions/download-artifact@v4
         with: { name: inky-companion-apk, path: site/android }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: Build the deck feed (site/decks, read by the phone app)
-        run: |
-          pip install pillow
-          python3 tools/deckc.py decks/*/*.deck.md --out site/decks --index
+      - name: The deck feed (site/decks, read by the phone app), as compiled and tested by the simulator job
+        uses: actions/download-artifact@v4
+        with: { name: decks, path: site/decks }
       - name: Assemble site
         run: |
           cp flasher/*.html flasher/*.js site/

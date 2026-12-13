@@ -15,10 +15,13 @@ from PIL import Image, ImageOps, ImageEnhance
 SHOWN = [0, 43, 125, 255]   # what the panel actually shows for gray levels 0..3 (measured)
 
 
-def fit_image(im, w, h, mode="contain"):
+def fit_image(im, w, h, mode="contain", crop=None, focus=None):
     im = ImageOps.exif_transpose(im).convert("L")
+    if crop:   # fractions of the source: left, top, right, bottom
+        W, H = im.size
+        im = im.crop((round(crop[0] * W), round(crop[1] * H), round(crop[2] * W), round(crop[3] * H)))
     if mode == "cover":
-        return ImageOps.fit(im, (w, h), Image.LANCZOS)
+        return ImageOps.fit(im, (w, h), Image.LANCZOS, centering=tuple(focus) if focus else (0.5, 0.5))
     im.thumbnail((w, h), Image.LANCZOS)
     return im
 
@@ -66,11 +69,11 @@ def encode(im, bpp=1):
     return b"IMG1" + struct.pack("<HHBBH", w, h, bpp, 0, 0) + data
 
 
-def convert(src, dst, w=480, h=800, bpp=1, fit="contain", contrast=1.0):
+def convert(src, dst, w=480, h=800, bpp=1, fit="contain", contrast=1.0, crop=None, focus=None):
     im = Image.open(src)
     if im.mode in ("RGBA", "LA", "P"):
         im = im.convert("RGBA"); bg = Image.new("RGBA", im.size, (255, 255, 255, 255)); im = Image.alpha_composite(bg, im)
-    im = fit_image(im, w, h, fit)
+    im = fit_image(im, w, h, fit, crop, focus)
     if contrast != 1.0:
         im = ImageEnhance.Contrast(im).enhance(contrast)
     blob = encode(im, bpp)

@@ -50,6 +50,9 @@ def main():
     errs = [l for l in r.stderr.splitlines() if "] E " in l or "] W " in l]
     print("\n".join(errs) or "no warnings or errors")
     print(f"{len(kept)} pages; sheets in {out}")
+    if r.returncode != 0 or any("] E " in l for l in errs):
+        print(f"deck tour FAILED (simulator exit {r.returncode})")
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

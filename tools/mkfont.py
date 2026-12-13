@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LATIN = list(range(32, 127)) + list(range(160, 256)) + [
-    0x152, 0x153, 0x160, 0x161, 0x178, 0x17D, 0x17E, 0x192, 0x2C6, 0x2DC,
+    *range(0x100, 0x180), *range(0x391, 0x3AA), *range(0x3B1, 0x3CA), 0x192, 0x2BB, 0x2BC, 0x2BE, 0x2BF, 0x2C6, 0x2DC, 0x2032, 0x2033, 0x2212,
     0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2020, 0x2021, 0x2022, 0x2026, 0x2030,
     0x2039, 0x203A, 0x20AC, 0x2122, 0x2190, 0x2191, 0x2192, 0x2193, 0x25B6, 0x25C0, 0x2605, 0x2606, 0x2016]
 SYMBOLS = (list(range(0x2609, 0x260A)) + [0x263D, 0x263E, 0x263F, 0x2640, 0x2642, 0x2643, 0x2644, 0x2645, 0x2646, 0x2647]
@@ -36,11 +36,15 @@ def build(ttf, px, out, charset="latin", threshold=110):
     f = ImageFont.truetype(ttf, px)
     asc, desc = f.getmetrics()
     glyphs, bits = [], bytearray()
+    # what this font draws for a character it lacks (.notdef): a box, or nothing
+    nd = f.getmask(chr(0x10FFFD)); notdef = (nd.size, bytes(nd), f.getbbox(chr(0x10FFFD)))
     for cp in sorted(set(CHARSETS[charset])):
         ch = chr(cp)
-        # skip characters the font does not have (they rasterise as the .notdef box)
-        if cp > 32 and not f.getmask(ch).getbbox() and cp not in (0xA0,):
-            continue
+        # skip characters the font does not have, so the device falls back to the symbols font
+        if cp > 32 and cp not in (0xA0,):
+            m = f.getmask(ch)
+            if not m.getbbox() or (m.size, bytes(m), f.getbbox(ch)) == notdef:
+                continue
         adv = round(f.getlength(ch))
         l, t, r, b = f.getbbox(ch)
         w, h = max(0, r - l), max(0, b - t)

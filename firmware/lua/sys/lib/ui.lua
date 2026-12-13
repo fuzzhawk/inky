@@ -10,6 +10,13 @@ function ui.reset() targets = {} end
 function ui.target(x, y, w, h, id, data)
   targets[#targets + 1] = {x = x, y = y, w = w, h = h, id = id, data = data}
 end
+-- centre of the last target registered with this id (and data, if given): for tests and scripted taps
+function ui.find(id, data)
+  for i = #targets, 1, -1 do
+    local t = targets[i]
+    if t.id == id and (data == nil or t.data == data) then return t.x + t.w // 2, t.y + t.h // 2 end
+  end
+end
 function ui.hit(x, y)
   for i = #targets, 1, -1 do
     local t = targets[i]

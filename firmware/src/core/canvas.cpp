@@ -192,6 +192,10 @@ static const Glyph* glyphFor(const Font& f, uint32_t cp, const Font** owner = nu
     if (f.lineH < 30 && symSm && symSm != &f) { g = symSm->find(cp); if (g) { if (owner) *owner = symSm; return g; } }
     if (sym && sym != &f) { g = sym->find(cp); if (g) { if (owner) *owner = sym; return g; } }
   }
+  // Latin Extended-A letters a font lacks: the plain letter is better than '?' (Ōsaka -> Osaka)
+  static const char kBase[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+  if (cp >= 0x100 && cp < 0x180) { g = f.find((uint8_t)kBase[cp - 0x100]); if (g) return g; }
+  if ((cp >= 0x2BB && cp <= 0x2BF) || cp == 0x2032) return f.find('\''); if (cp == 0x2033) return f.find('"');
   if (cp == 0x2018 || cp == 0x2019) return f.find('\''); if (cp == 0x201C || cp == 0x201D) return f.find('"');
   if (cp == 0x2013 || cp == 0x2014) return f.find('-'); if (cp == 0xA0) return f.find(' ');
   return f.find('?');

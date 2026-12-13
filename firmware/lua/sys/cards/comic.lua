@@ -62,6 +62,9 @@ local function balloon(b, r, font, inverse)
   -- at least ~170 px wide (or the whole panel) so narrow panels don't wrap one word per line
   local maxw = math.max(math.floor(r.w * (b.width or 0.62)), math.min(r.w - 12, 170))
   local tw, th = gfx.measure(b.text or "", {font = font, width = maxw - 28, align = "center"})
+  if th > r.h - 16 and font ~= "small" then   -- too tall for the panel: drop to the small face
+    font = "small"; tw, th = gfx.measure(b.text or "", {font = font, width = maxw - 28, align = "center"})
+  end
   local w, h = math.min(maxw, tw + 28), th + 20
   local at = b.at or "tl"
   local x, y = anchor(at, r, w, h)
@@ -97,16 +100,20 @@ local function balloon(b, r, font, inverse)
     end
     if kind == "whisper" then gfx.rrect(x + 3, y + 3, w - 6, h - 6, rad, 170, false, 1) end
   end
-  gfx.text(b.text or "", x + 14, y + 10, {font = font, width = w - 28, align = "center", color = fg})
+  -- wrap at the measured width (not the narrower balloon) so the lines break exactly as measured
+  gfx.text(b.text or "", x + (w - (maxw - 28)) // 2, y + 10, {font = font, width = maxw - 28, align = "center", color = fg})
 end
 
 local function caption(text, r, font, at)
   local maxw = r.w - 16
   local tw, th = gfx.measure(text, {font = font, width = maxw - 20})
+  if th > r.h * 0.6 and font ~= "small" then   -- a long caption in a small panel: use the small face
+    font = "small"; tw, th = gfx.measure(text, {font = font, width = maxw - 20})
+  end
   local w, h = math.min(maxw, tw + 24), th + 16
   local x, y = r.x + 4, (at == "bottom") and (r.y + r.h - h - 4) or (r.y + 4)
   gfx.fill(x, y, w, h, 255); gfx.rect(x, y, w, h, 0, 2)
-  gfx.text(text, x + 12, y + 8, {font = font, width = w - 24})
+  gfx.text(text, x + 12, y + 8, {font = font, width = maxw - 20})
 end
 
 function R.draw(card, ctx)

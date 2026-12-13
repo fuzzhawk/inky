@@ -1,0 +1,84 @@
+# Plays the interactive cards of the starter decks and checks what happened. Needs the compiled decks on
+# the simulator's SD card (CI runs tools/decktour.py first, which installs them). Run by firmware/sim/smoke.sh.
+wait 300
+eval local a=require("app"); while #a.stack > 1 do a.pop() end; for _,dk in ipairs(a.stack[1].decks) do if dk.id=="games" then a.push(require("deckview").new(dk)) end end; return "open games"
+wait 300
+# The Lock: two guesses
+eval require("app").stack[2]:jump("lock:3"); return "lock:3"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("s1"); if not x then error("no target s1") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s1"
+eval local ui=require("ui"); local x,y=ui.find("s2"); if not x then error("no target s2") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s2"
+eval local ui=require("ui"); local x,y=ui.find("s3"); if not x then error("no target s3") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s3"
+eval local ui=require("ui"); local x,y=ui.find("s4"); if not x then error("no target s4") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s4"
+eval local ui=require("ui"); local x,y=ui.find("try"); if not x then error("no target try") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap try"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("s4"); if not x then error("no target s4") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s4"
+eval local ui=require("ui"); local x,y=ui.find("s4"); if not x then error("no target s4") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s4"
+eval local ui=require("ui"); local x,y=ui.find("s5"); if not x then error("no target s5") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s5"
+eval local ui=require("ui"); local x,y=ui.find("s6"); if not x then error("no target s6") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap s6"
+eval local ui=require("ui"); local x,y=ui.find("try"); if not x then error("no target try") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap try"
+wait 200
+expect #require("app").stack[2]:ctx().state.rows == 2 and #require("app").stack[2]:ctx().state.cur == 0
+shot play-lock.png
+# Marienbad: take stones, the device answers about a second later
+eval require("app").stack[2]:jump("nim:3"); return "nim:3"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("rows"); if not x then error("no target rows") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap rows"
+wait 200
+expect require("app").stack[2]:ctx().state.turn == "me"
+wait 1500
+expect require("app").stack[2]:ctx().state.turn == "you" and require("app").stack[2]:ctx().state.last ~= nil
+shot play-nim.png
+# The Lantern House: well, own name, walk on, the end
+eval require("app").stack[2]:jump("lantern:2"); return "lantern:2"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("opt", 2); if not x then error("no target opt") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap opt"
+wait 300
+expect require("app").stack[2].ci == 6
+eval local ui=require("ui"); local x,y=ui.find("opt", 1); if not x then error("no target opt") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap opt"
+wait 300
+expect require("app").stack[2].ci == 9
+eval local ui=require("ui"); local x,y=ui.find("opt", 2); if not x then error("no target opt") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap opt"
+wait 300
+expect require("app").stack[2].ci == 11
+eval local ui=require("ui"); local x,y=ui.find("opt", 1); if not x then error("no target opt") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap opt"
+wait 300
+expect require("app").stack[2].atEnd == true
+eval local a=require("app"); while #a.stack > 1 do a.pop() end; for _,dk in ipairs(a.stack[1].decks) do if dk.id=="oracle" then a.push(require("deckview").new(dk)) end end; return "open oracle"
+wait 300
+# Paradigm: turn a card over, then draw another
+eval require("app").stack[2]:jump("paradigm:3"); return "paradigm:3"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("card"); if not x then error("no target card") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap card"
+wait 200
+expect require("app").stack[2]:ctx().state.face == "up"
+eval local ui=require("ui"); local x,y=ui.find("card"); if not x then error("no target card") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap card"
+wait 200
+expect require("app").stack[2]:ctx().state.face == "down" and #require("app").stack[2]:ctx().state.order == 14
+shot play-draw.png
+# The Wanderer: roll again
+eval require("app").stack[2]:jump("wanderer:3"); return "wanderer:3"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("roll"); if not x then error("no target roll") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap roll"
+wait 200
+expect require("app").stack[2]:ctx().state.n == 2 and #require("app").stack[2]:ctx().state.ab == 6
+# I Ching: six lines, one a second
+eval require("app").stack[2]:jump("iching:4"); return "iching:4"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("cast"); if not x then error("no target cast") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap cast"
+wait 7000
+expect #require("app").stack[2]:ctx().state.lines == 6
+shot play-iching.png
+eval local a=require("app"); while #a.stack > 1 do a.pop() end; for _,dk in ipairs(a.stack[1].decks) do if dk.id=="underground" then a.push(require("deckview").new(dk)) end end; return "open underground"
+wait 300
+# 4'33": the whole piece, timed by the clock
+eval require("app").stack[2]:jump("cage:5"); return "cage:5"
+wait 200
+eval local ui=require("ui"); local x,y=ui.find("go"); if not x then error("no target go") end; require("app").stack[2]:event({type="tap",x=x,y=y}); return "tap go"
+wait 280000
+expect require("app").stack[2]:ctx().state.phase == "done" and require("app").stack[2]:ctx().state.t == 273
+shot play-silence.png
+btn home
+wait 300
+expect-no-errors
+expect-running

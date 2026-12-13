@@ -6,7 +6,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # the factory archive: every file under firmware/lua, built into the binary
-file(GLOB_RECURSE FACTORY_FILES ${CMAKE_CURRENT_SOURCE_DIR}/../lua/*)
+file(GLOB_RECURSE FACTORY_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../lua/*)
 set(FACTORY_H ${CMAKE_CURRENT_BINARY_DIR}/gen/factory_data.h)
 add_custom_command(OUTPUT ${FACTORY_H}
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mkfactory.py ${CMAKE_CURRENT_SOURCE_DIR}/../lua ${FACTORY_H}
@@ -15,7 +15,7 @@ file(GLOB LUA_SRC ../lib/lua/src/*.c)
 add_library(lua STATIC ${LUA_SRC})
 target_include_directories(lua PUBLIC ../lib/lua/src)
 target_compile_definitions(lua PUBLIC LUA_USE_POSIX LUAI_MAXCCALLS=150 LUAI_MAXSTACK=40000)
-file(GLOB SRC ../src/core/*.cpp ../src/hal/sim/*.cpp)
+file(GLOB SRC CONFIGURE_DEPENDS ../src/core/*.cpp ../src/hal/sim/*.cpp)
 add_executable(inky_sim main_sim.cpp ${SRC} ${FACTORY_H})
 target_include_directories(inky_sim PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
 target_compile_definitions(inky_sim PRIVATE INKY_SIM)

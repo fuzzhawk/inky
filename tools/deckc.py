@@ -194,13 +194,38 @@ def parse(text, path):
             warnings.append(f"group '{st['title']}' has no cards")
         if len(st["cards"]) > 12:
             warnings.append(f"group '{st['title']}' has {len(st['cards'])} cards (3-10 reads best)")
+    sysdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware", "lua", "sys")
+    arts, plays, types = known_names(sysdir)
     for st in deck["stacks"]:
         for c in st["cards"]:
+            where = f"'{st['title']}' ({c.get('type')})"
+            if types and c.get("type") not in types:
+                warnings.append(f"{where}: unknown card type")
+            for a in [c.get("art")] + [p.get("art") for p in c.get("panels", [])] + [c.get("back")]:
+                k = a.get("kind") if isinstance(a, dict) else a
+                if k and arts and k not in arts:
+                    warnings.append(f"{where}: unknown art '{k}' (known: {', '.join(sorted(arts))})")
+            if c.get("type") == "script" and plays:
+                src = str(c.get("src", ""))
+                if "/" not in src and src not in plays:
+                    warnings.append(f"{where}: no built-in script '{src}' (known: {', '.join(sorted(plays))})")
             for o in c.get("options", []):
                 g = o["go"].split(":")[0]
                 if g not in ids and g not in ("+1", "-1", "end", "next-group"):
                     warnings.append(f"choice in '{st['title']}' jumps to unknown group '{g}'")
     return deck, warnings
+
+
+def known_names(sysdir):
+    """Art kinds, built-in scripts and card types the firmware ships, read from its Lua sources."""
+    try:
+        src = open(os.path.join(sysdir, "lib", "art.lua"), encoding="utf-8").read()
+        arts = set(re.findall(r"^function art\.([a-zA-Z_]+)", src, re.M)) - {"draw", "moonPhase", "moonName"}
+        plays = {f[:-4] for f in os.listdir(os.path.join(sysdir, "play")) if f.endswith(".lua")}
+        types = {f[:-4] for f in os.listdir(os.path.join(sysdir, "cards")) if f.endswith(".lua")}
+        return arts, plays, types
+    except OSError:
+        return set(), set(), set()
 
 
 def strip_private(o):
@@ -237,12 +262,23 @@ def convert_images(deck, srcdir, outdir, log):
             return ref
         key = (ref, gray, w, h, fit)
         if key in done: return done[key]
+        # options after '#': crop=l,t,r,b (fractions of the picture), focus=x,y (what 'cover' keeps), contrast=1.2
+        opts = {}
+        if "#" in ref:
+            ref, frag = ref.split("#", 1)
+            for part in frag.split("&"):
+                k, _, v = part.partition("=")
+                try: opts[k.strip()] = [float(x) for x in v.split(",")]
+                except ValueError: raise DeckError(f"bad image option {part!r} in {key[0]}")
+            if "crop" in opts and (len(opts["crop"]) != 4 or not 0 <= opts["crop"][0] < opts["crop"][2] <= 1 or not 0 <= opts["crop"][1] < opts["crop"][3] <= 1):
+                raise DeckError(f"crop needs four fractions left,top,right,bottom: {key[0]}")
         src = fetch(ref) if ref.startswith(("http://", "https://")) else os.path.join(srcdir, ref)
         if not os.path.exists(src):
             raise DeckError(f"image not found: {ref}")
         base = re.sub(r"[^a-zA-Z0-9]+", "-", os.path.splitext(os.path.basename(ref.split("?")[0]))[0])[:40]
         name = f"img/{base}-{hashlib.sha1(repr(key).encode()).hexdigest()[:6]}.ib"
-        size, n = inkimg.convert(src, os.path.join(outdir, name), w, h, 2 if gray else 1, fit)
+        size, n = inkimg.convert(src, os.path.join(outdir, name), w, h, 2 if gray else 1, fit,
+                                 opts.get("contrast", [1.0])[0], opts.get("crop"), opts.get("focus"))
         log(f"  {ref} -> {name} ({size[0]}x{size[1]}, {'gray' if gray else '1-bit'}, {n // 1024} KB)")
         done[key] = name
         return name
