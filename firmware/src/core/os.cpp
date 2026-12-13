@@ -110,14 +110,17 @@ void present(Refresh m) {
 }
 void settleLater(uint32_t ms) { g_settleAt = hal::millis() + ms; }
 
+// Screen changes use a partial (no-flash) update; the periodic full refresh (fullEvery) cleans up ghosting.
+// "cleanSwitch" brings back the full, blinking refresh on every change.
+static Refresh switchMode() { return cfgInt("cleanSwitch", 0) ? Refresh::Full : Refresh::Partial; }
 void launch(App* a) {
   if (current()) current()->exit();
-  g_stack.emplace_back(a); a->enter(); invalidate(Refresh::Full);
+  g_stack.emplace_back(a); a->enter(); invalidate(switchMode());
 }
 void back() {
   if (g_stack.size() <= 1) return;
   g_stack.back()->exit(); g_stack.pop_back();
-  current()->enter(); invalidate(Refresh::Full);
+  current()->enter(); invalidate(switchMode());
 }
 
 // --- gesture recogniser: raw touch -> Event ---

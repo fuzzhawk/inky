@@ -20,6 +20,7 @@
 #include <sys/time.h>
 #include <stdarg.h>
 #include <deque>
+#include <mutex>
 #include <string.h>
 
 std::string inkyCfg(const char* k);   // main_esp32.cpp
@@ -151,15 +152,35 @@ void displaySleep() {
 }
 }
 
-// ---------------- I2C helpers (GT911 uses 16-bit register addresses) ----------------
+// ---------------- I2C (shared by touch, fuel gauge and RTC) ----------------
+// One lock for the whole bus: the HTTP server thread (battery level for the phone app) and the main loop (touch,
+// every 12 ms) used to talk over each other, which can leave a chip holding SDA low and the bus dead.
+static std::recursive_mutex g_i2c;
 static bool i2cRead(uint8_t addr, uint16_t reg, bool reg16, uint8_t* out, int n) {
+  std::lock_guard<std::recursive_mutex> lk(g_i2c);
   Wire.beginTransmission(addr); if (reg16) Wire.write(reg >> 8); Wire.write(reg & 0xFF);
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom((int)addr, n) != n) return false;
   for (int i = 0; i < n; i++) out[i] = Wire.read();
   return true;
 }
-static void i2cWrite16(uint8_t addr, uint16_t reg, uint8_t v) { Wire.beginTransmission(addr); Wire.write(reg >> 8); Wire.write(reg & 0xFF); Wire.write(v); Wire.endTransmission(); }
+static void i2cWrite16(uint8_t addr, uint16_t reg, uint8_t v) {
+  std::lock_guard<std::recursive_mutex> lk(g_i2c);
+  Wire.beginTransmission(addr); Wire.write(reg >> 8); Wire.write(reg & 0xFF); Wire.write(v); Wire.endTransmission();
+}
+// Standard bus recovery: if a chip was left mid-transfer holding SDA low, clock SCL until it lets go, then send STOP.
+// The gauge and RTC stay powered through deep sleep, so a stuck bus would otherwise survive a reboot.
+static bool i2cRecover() {
+  pinMode(I2C_SDA, INPUT_PULLUP); pinMode(I2C_SCL, INPUT_PULLUP); delayMicroseconds(10);
+  bool wasStuck = !digitalRead(I2C_SDA) || !digitalRead(I2C_SCL);
+  pinMode(I2C_SCL, OUTPUT_OPEN_DRAIN); digitalWrite(I2C_SCL, HIGH);
+  for (int i = 0; i < 18 && !digitalRead(I2C_SDA); i++) { digitalWrite(I2C_SCL, LOW); delayMicroseconds(5); digitalWrite(I2C_SCL, HIGH); delayMicroseconds(5); }
+  pinMode(I2C_SDA, OUTPUT_OPEN_DRAIN);
+  digitalWrite(I2C_SDA, LOW); delayMicroseconds(5); digitalWrite(I2C_SCL, HIGH); delayMicroseconds(5); digitalWrite(I2C_SDA, HIGH); delayMicroseconds(5);
+  pinMode(I2C_SDA, INPUT_PULLUP); pinMode(I2C_SCL, INPUT_PULLUP);
+  return wasStuck;
+}
+static void i2cStart() { Wire.begin(I2C_SDA, I2C_SCL, 400000); Wire.setTimeOut(20); }
 
 // ---------------- touch (GT911) + capacitive Home key ----------------
 static bool g_touchDown = false, g_homeDown = false;
@@ -171,10 +192,34 @@ static void touchPower() {
   digitalWrite(TP_RST, HIGH); delay(10);
   pinMode(TP_INT, INPUT); delay(60);
 }
+static void touchRecover(const char* why) {
+  std::lock_guard<std::recursive_mutex> lk(g_i2c);
+  Wire.end();
+  bool stuck = i2cRecover();
+  digitalWrite(TP_PWR, HIGH); delay(30);          // power-cycle the touch controller
+  touchPower();
+  i2cStart();
+  uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4);
+  hal::log("touch: recovered (%s; bus was %s); controller %s", why, stuck ? "stuck" : "idle", ok ? "answers" : "still silent");
+}
 static void touchPoll() {
-  static uint32_t last = 0; if (millis() - last < 12) return; last = millis();
+  static uint32_t last = 0, failSince = 0, lastRecover = 0; if (millis() - last < 12) return; last = millis();
   uint8_t st, p[8];
-  if (!i2cRead(TP_ADDR, 0x814E, true, &st, 1) || !(st & 0x80)) return;
+  if (!i2cRead(TP_ADDR, 0x814E, true, &st, 1)) {
+    if (!failSince) failSince = millis();
+    if (millis() - failSince > 1000 && millis() - lastRecover > 5000) { lastRecover = millis(); failSince = 0; touchRecover("no answer for 1 s"); }
+    return;
+  }
+  failSince = 0;
+  // Health check every 10 s: the controller can keep answering while its firmware has wandered off (garbage IDs).
+  static uint32_t lastCheck = 0;
+  if (!g_touchDown && millis() - lastCheck > 10000) {
+    lastCheck = millis(); uint8_t id[3] = {0};
+    if (i2cRead(TP_ADDR, 0x8140, true, id, 3) && !(id[0] == '9' && id[1] == '1' && id[2] == '1') && millis() - lastRecover > 5000) {
+      lastRecover = millis(); touchRecover("bad ID"); return;
+    }
+  }
+  if (!(st & 0x80)) return;
   int n = st & 0x0F;
   if (n > 0) i2cRead(TP_ADDR, 0x814F, true, p, 8);
   i2cWrite16(TP_ADDR, 0x814E, 0);
@@ -219,7 +264,8 @@ void init() {
   epdSpi.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS); epdSpi.beginTransaction(SPISettings(EPD_SPI_HZ, MSBFIRST, SPI_MODE0));
   log("boot: spi up");
   touchPower();
-  Wire.begin(I2C_SDA, I2C_SCL, 400000); Wire.setTimeOut(20);
+  if (i2cRecover()) log("boot: I2C bus was stuck, recovered");
+  i2cStart();
   { uint8_t t[7]; auto bcd = [](uint8_t v) { return (v >> 4) * 10 + (v & 15); };
     if (i2cRead(RTC_ADDR, 0x02, false, t, 7) && !(t[0] & 0x80)) {
       struct tm tm = {}; tm.tm_sec = bcd(t[0] & 0x7F); tm.tm_min = bcd(t[1] & 0x7F); tm.tm_hour = bcd(t[2] & 0x3F);
@@ -257,7 +303,7 @@ void frontlight(int level, int warmth) {
 int batteryPercent() {
   // CW2017: register 0x04 = state of charge in whole percent
   static int cached = -1; static uint32_t at = 0;
-  if (cached < 0 || millis() - at > 30000) { uint8_t soc; if (i2cRead(GAUGE_ADDR, 0x04, false, &soc, 1) && soc <= 100) cached = soc; at = millis(); }
+  if (cached < 0 || millis() - at > 30000) { uint8_t soc; at = millis(); if (i2cRead(GAUGE_ADDR, 0x04, false, &soc, 1) && soc <= 100) cached = soc; }
   return cached < 0 ? 100 : cached;
 }
 void deepSleep() {

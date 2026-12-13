@@ -9,6 +9,7 @@ const Opt OPTS[] = {
   {"warmth", "Warmth", 100, 0, 100, 10, "100 = warmest"},
   {"dark", "Dark mode", 0, 0, 1, 1, "white on black, less light reflected"},
   {"fullEvery", "Full refresh every", 12, 1, 50, 1, "partial updates per flash"},
+  {"cleanSwitch", "Flash when changing screen", 0, 0, 1, 1, "full refresh on every screen change: cleanest, but blinks"},
   {"settleFull", "Settle with full flash", 0, 0, 1, 1, "cleaner, but blinks"},
   {"wifiBurst", "Wi-Fi burst mode", 1, 0, 1, 1, "radio off between refills"},
   {"bigText", "Large book text", 0, 0, 1, 1, "28px instead of 22px serif"},
