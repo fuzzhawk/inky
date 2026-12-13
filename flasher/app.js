@@ -171,14 +171,16 @@ async function findPort() {
   }
   return navigator.serial.requestPort({});
 }
-$("bMon").onclick = async () => {
+$("bMon").onclick = () => openMonitor();
+async function openMonitor() {
+  if (monPort?.readable) return true;
   try {
     monPort = await findPort(); await monPort.open({ baudRate: 115200 });
     try { await monPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
     $("bMon").disabled = true; $("bMonStop").disabled = false; $("bConnect").disabled = true; $("monState").textContent = "listening";
-    monStop = false; readLoop();
-  } catch (e) { $("monState").textContent = "could not open: " + e.message; }
-};
+    monStop = false; readLoop(); return true;
+  } catch (e) { $("monState").textContent = "could not open: " + e.message; return false; }
+}
 $("bMonStop").onclick = async () => { monStop = true; try { await monReader?.cancel(); } catch {} };
 async function readLoop() {
   const dec = new TextDecoder(); let buf = "";
@@ -198,10 +200,13 @@ async function send(cmd) {
   if (!monPort?.writable) return monLine("[open the monitor first]");
   const w = monPort.writable.getWriter(); await w.write(new TextEncoder().encode(cmd + "\n")); w.releaseLock(); monLine("> " + cmd);
 }
+const listeners = []; const rawLog = []; let lastInfo = null, lastSnap = null;
 function handleLine(l) {
-  monLine(l);
+  monLine(l); rawLog.push(`${Date.now()} ${l}`); if (rawLog.length > 20000) rawLog.shift();
   if (!l.startsWith("{")) return;
   let m; try { m = JSON.parse(l); } catch { return; }
+  if (m.t === "info") lastInfo = m; if (m.t === "gpio") lastSnap = structuredClone(m);
+  for (const f of listeners) f(m);
   if (m.t === "info") dl($("pinfo"), [["Chip", `${m.chip} rev ${m.rev}, ${m.cores} cores @ ${m.cpuMHz} MHz`], ["Flash", fmtMB(m.flash)], ["PSRAM", `${fmtMB(m.psram)} (${fmtMB(m.psramFree)} free)`], ["MAC", m.mac], ["IDF", m.sdk]]);
   if (m.t === "gpio") { levels = m.v; adc = m.adc; drawPins(); drawAdc(); }
   if (m.t === "edge") { levels[m.pin] = m.v; drawPins(m.pin); event(m.ms, "GPIO " + m.pin, m.v ? "→ high" : "→ low"); }
@@ -238,3 +243,115 @@ const epd = (black) => send(`epd ${["eSck", "eMosi", "eCs", "eDc", "eRst", "eBus
 $("eWhite").onclick = () => epd(0); $("eBlack").onclick = () => epd(1);
 $("cmdSend").onclick = () => { send($("cmd").value); $("cmd").value = ""; };
 $("cmd").onkeydown = (e) => { if (e.key === "Enter") $("cmdSend").click(); };
+
+// ---------------- bring-up wizard ----------------
+// Walks through a quiet baseline, each button (press + hold), touch, and an I2C scan; then analyses the
+// captured events and downloads one JSON report to share.
+const W = { steps: [], i: 0, cap: null, report: null, names: [] };
+const wiz = $("wiz");
+const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+listeners.push((m) => {
+  if (!W.cap) return;
+  if (m.t === "edge" || m.t === "adc") { W.cap.events.push(m); W.cap.lastAt = Date.now(); renderCapture(); }
+  if (m.t === "i2c") { W.report.i2c.push(m); renderCapture(); }
+  if (m.t === "log" && /I2C scan done/.test(m.msg) && W.cap.kind === "i2c") finishStep();
+});
+function wizStart() {
+  W.names = $("wizNames").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!W.names.length) return alert("List at least one button");
+  W.steps = [{ id: "baseline", title: "Hands off", text: "Don't touch the device for 5 seconds. This finds pins that change on their own so they can be ignored.", auto: 5000 }];
+  for (const n of W.names) {
+    const pw = /power/i.test(n);
+    W.steps.push({ id: "press", button: n, title: `Press ${n}`, text: `Press and release <b>${esc(n)}</b> once, quickly.${pw ? " <b>Brief press only, never hold the power button.</b>" : ""}`, quiet: 1500 });
+    if (!pw) W.steps.push({ id: "hold", button: n, title: `Hold ${n}`, text: `Press and <b>hold ${esc(n)}</b> for about 2 seconds, then let go.`, quiet: 1500 });
+  }
+  W.steps.push({ id: "tap", title: "Tap the screen", text: "Tap the middle of the screen <b>3 times</b>, about a second apart.", quiet: 2500 });
+  W.steps.push({ id: "drag", title: "Drag on the screen", text: "Drag one finger slowly from the top of the screen to the bottom.", quiet: 2500 });
+  W.steps.push({ id: "i2c", kind: "i2c", title: "I²C scan", text: "Scanning every pin pair for I²C chips (touch controller, battery gauge…). Takes up to a minute. Don't touch anything." });
+  W.report = { tool: "inky bring-up wizard", build: "__V__", date: new Date().toISOString(), info: lastInfo, snapshot: lastSnap, layout: W.names, steps: [], i2c: [] };
+  W.i = 0; runStep();
+}
+function runStep() {
+  const st = W.steps[W.i]; if (!st) return finishWizard();
+  W.cap = { ...st, events: [], start: Date.now(), lastAt: 0 };
+  if (st.kind === "i2c") send("i2c");
+  const token = W.cap; if (st.auto) setTimeout(() => W.cap === token && finishStep(), st.auto);
+  renderCapture();
+}
+// auto-advance once events arrived and the line has been quiet for a while
+setInterval(() => { const c = W.cap; if (c && c.quiet && c.events.length && Date.now() - c.lastAt > c.quiet) finishStep(); }, 200);
+function finishStep(skipped = false) {
+  const c = W.cap; if (!c) return; W.cap = null;
+  W.report.steps.push({ id: c.id, button: c.button || null, skipped, ms: Date.now() - c.start, events: c.events });
+  W.i++; runStep();
+}
+function renderCapture() {
+  const c = W.cap; if (!c) return;
+  const ev = c.events.slice(-8).map((e) => e.t === "edge" ? `GPIO ${e.pin} → ${e.v ? "high" : "low"}` : `ADC GPIO ${e.pin}: ${e.mv} mV`).join("<br>");
+  wiz.innerHTML = `<div class="muted">Step ${W.i + 1} of ${W.steps.length}</div><h3 style="margin:4px 0 6px;font-size:20px">${esc(c.title)}</h3><p>${c.text}</p>
+    <div style="min-height:60px;background:#faf9f6;border:1px solid var(--line);border-radius:8px;padding:8px;font:13px ui-monospace,Menlo,monospace">${ev || (c.kind === "i2c" ? `found so far: ${W.report.i2c.length} pin pair(s)` : "waiting for a change…")}</div>
+    <p>${c.quiet ? '<button class="primary" id="wNext">Done</button><button id="wRetry">Redo</button><button id="wSkip">Nothing changed, skip</button>' : c.kind === "i2c" ? '<button id="wSkip">Skip scan</button>' : ""}</p>`;
+  $("wNext")?.addEventListener("click", () => finishStep());
+  $("wRetry")?.addEventListener("click", () => { c.events = []; c.lastAt = 0; renderCapture(); });
+  $("wSkip")?.addEventListener("click", () => finishStep(true));
+}
+function analyse(r) {
+  const noisy = new Set(r.steps.filter((s) => s.id === "baseline").flatMap((s) => s.events.map((e) => e.t + e.pin)));
+  const idleAdc = r.snapshot?.adc || {}, idleGpio = r.snapshot?.v || {};
+  const out = { noisyPins: [...noisy], buttons: [], touchIrq: [], notes: [] };
+  for (const name of r.layout) {
+    const ev = r.steps.filter((s) => s.button === name).flatMap((s) => s.events).filter((e) => !noisy.has(e.t + e.pin));
+    const gpio = {}; const adc = {};
+    for (const e of ev) {
+      if (e.t === "edge") (gpio[e.pin] ??= new Set()).add(e.v);
+      if (e.t === "adc") { const a = (adc[e.pin] ??= { idle: idleAdc[e.pin] ?? null, values: [] }); a.values.push(e.mv); }
+    }
+    const b = { name, gpio: [], adc: [] };
+    for (const [p, vs] of Object.entries(gpio)) b.gpio.push({ pin: +p, idle: idleGpio[p], activeLow: idleGpio[p] === 1 });
+    for (const [p, a] of Object.entries(adc)) {
+      const far = a.values.reduce((best, v) => (a.idle == null || Math.abs(v - a.idle) > Math.abs(best - a.idle) ? v : best), a.values[0]);
+      b.adc.push({ pin: +p, idleMv: a.idle, pressedMv: far });
+    }
+    if (!b.gpio.length && !b.adc.length) out.notes.push(`${name}: no pin change seen (could be wired to a chip, or the power button is handled by hardware)`);
+    out.buttons.push(b);
+  }
+  const touchEv = r.steps.filter((s) => s.id === "tap" || s.id === "drag").flatMap((s) => s.events).filter((e) => e.t === "edge" && !noisy.has("edge" + e.pin));
+  const counts = {}; for (const e of touchEv) counts[e.pin] = (counts[e.pin] || 0) + 1;
+  out.touchIrq = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([pin, n]) => ({ pin: +pin, edges: n }));
+  return out;
+}
+function finishWizard() {
+  const r = W.report; r.analysis = analyse(r); r.rawLog = rawLog.slice(-5000);
+  const a = r.analysis;
+  const rows = a.buttons.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.gpio.map((g) => `GPIO ${g.pin} (${g.activeLow ? "active low" : "active high"})`).join(", ") || "-"}</td><td>${b.adc.map((x) => `GPIO ${x.pin}: ${x.idleMv ?? "?"} → ${x.pressedMv} mV`).join(", ") || "-"}</td></tr>`).join("");
+  const i2c = r.i2c.map((m) => `SDA ${m.sda} / SCL ${m.scl}: ${m.addr.map((x) => "0x" + x.toString(16)).join(" ")}`).join("<br>") || "nothing found";
+  const mac = (r.info?.mac || "x4pro").replace(/:/g, ""), name = `x4pro-probe-report-${mac}.json`;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(r, null, 1)], { type: "application/json" }));
+  wiz.innerHTML = `<h3 style="margin:0 0 8px;font-size:20px">Done ✓</h3>
+    <table><tr><th>Button</th><th>Digital pin</th><th>Analog (ladder)</th></tr>${rows}</table>
+    <p><b>Touch interrupt candidates:</b> ${a.touchIrq.map((t) => `GPIO ${t.pin} (${t.edges} edges)`).join(", ") || "none seen"}</p>
+    <p><b>I²C:</b><br>${i2c}</p>
+    ${a.noisyPins.length ? `<p class="muted">Ignored as noisy (changed on their own): ${a.noisyPins.map((x) => x.replace("edge", "GPIO ").replace("adc", "ADC GPIO ")).join(", ")}</p>` : ""}
+    ${a.notes.length ? `<p class="muted">${a.notes.map(esc).join("<br>")}</p>` : ""}
+    <p><a id="wDl" class="primary" href="${url}" download="${name}"><button class="primary">Download ${name}</button></a> <button id="wAgain">Start over</button></p>
+    <p class="muted">Upload this file in your chat with Claude. It contains the button map, touch and I²C findings, and the raw log.</p>`;
+  $("wDl").click();
+  $("wAgain").onclick = renderIntro;
+}
+function renderIntro() {
+  W.cap = null;
+  wiz.innerHTML = `<p>Flash the <b>probe</b> firmware first. Then list your device's buttons in an order you can follow, one per line, describing where each is.</p>
+    <textarea id="wizNames" rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px">Power button
+Right side, top
+Right side, bottom
+Front, left
+Front, right</textarea>
+    <p><button class="primary" id="wizGo">Start wizard</button></p>`;
+  $("wizGo").onclick = async () => {
+    if (loader) { term.writeLine("Disconnecting the flasher so the monitor can use the port."); await cleanup(); busy(false); }
+    if (!(await openMonitor())) return alert("Could not open the serial port. Is the probe firmware running?");
+    await send("info"); await send("snap");
+    setTimeout(() => { if (!lastSnap) alert("No data from the probe yet. Is the probe firmware flashed? Continuing anyway."); wizStart(); }, 1500);
+  };
+}
+renderIntro();
