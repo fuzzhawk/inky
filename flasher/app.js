@@ -181,6 +181,15 @@ async function openMonitor() {
     monStop = false; readLoop(); return true;
   } catch (e) { $("monState").textContent = "could not open: " + e.message; return false; }
 }
+async function restartDevice() {
+  if (!monPort) { if (!(await openMonitor())) return; }
+  try {
+    await monPort.setSignals({ dataTerminalReady: false, requestToSend: true }); await new Promise((r) => setTimeout(r, 120));
+    await monPort.setSignals({ dataTerminalReady: false, requestToSend: false });
+    monLine("[restart signal sent: the port drops for a moment while the chip reboots]");
+  } catch (e) { monLine("[restart failed: " + e.message + "]"); }
+}
+$("bRestart").onclick = restartDevice;
 $("bMonStop").onclick = async () => { monStop = true; try { await monReader?.cancel(); } catch {} };
 async function readLoop() {
   const dec = new TextDecoder(); let buf = "";
@@ -257,8 +266,7 @@ listeners.push((m) => {
   if (m.t === "log" && /I2C scan done/.test(m.msg) && W.cap.kind === "i2c") finishStep();
 });
 function wizStart() {
-  W.names = $("wizNames").value.split("\n").map((x) => x.trim()).filter(Boolean);
-  if (!W.names.length) return alert("List at least one button");
+  if (!W.names.length) return renderIntro();
   W.steps = [{ id: "baseline", title: "Hands off", text: "Don't touch the device for 5 seconds. This finds pins that change on their own so they can be ignored.", auto: 5000 }];
   for (const n of W.names) {
     const pw = /power/i.test(n);
@@ -341,17 +349,30 @@ function finishWizard() {
 function renderIntro() {
   W.cap = null;
   wiz.innerHTML = `<p>Flash the <b>probe</b> firmware first. Then list your device's buttons in an order you can follow, one per line, describing where each is.</p>
-    <textarea id="wizNames" rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px">Power button
-Right side, top
-Right side, bottom
-Front, left
-Front, right</textarea>
+    <textarea id="wizNames" rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px" placeholder="for example:&#10;Power (top edge)&#10;Left side, upper&#10;Left side, lower">${esc(W.names.join("\n"))}</textarea>
     <p><button class="primary" id="wizGo">Start wizard</button></p>`;
   $("wizGo").onclick = async () => {
+    W.names = $("wizNames").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    if (!W.names.length) return alert("List your buttons first, one per line.");
     if (loader) { term.writeLine("Disconnecting the flasher so the monitor can use the port."); await cleanup(); busy(false); }
-    if (!(await openMonitor())) return alert("Could not open the serial port. Is the probe firmware running?");
-    await send("info"); await send("snap");
-    setTimeout(() => { if (!lastSnap) alert("No data from the probe yet. Is the probe firmware flashed? Continuing anyway."); wizStart(); }, 1500);
+    if (!(await openMonitor())) return alert("Could not open the serial port.");
+    waitForProbe();
   };
+}
+async function waitForProbe(tries = 0) {
+  lastInfo = null; await send("info"); await send("snap");
+  wiz.innerHTML = `<p>Listening for the probe firmware…</p>`;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 4000 && !lastInfo) await new Promise((r) => setTimeout(r, 200));
+  if (lastInfo && lastSnap) return wizStart();
+  wiz.innerHTML = `<h3 style="margin:0 0 8px;font-size:20px">No answer from the probe</h3>
+    <p>The device isn't printing anything, so there's nothing to record yet. Usually the chip is still sitting in its USB bootloader after flashing, or the probe was never flashed (the screen gives no clue either way, because the probe doesn't draw on it).</p>
+    <ol><li>Click <b>Restart device</b>, wait 3 seconds, then <b>Try again</b>.</li>
+    <li>If that fails, unplug the USB cable, plug it back in, click <b>Close</b> and then <b>Open monitor</b> in the Monitor card, and try again.</li>
+    <li>If the Raw tab still stays empty, flash <b>probe: hardware discovery</b> again and check the progress log says “Flashed ✓”.</li></ol>
+    <p><button class="primary" id="wRestart">Restart device</button><button id="wTry">Try again</button><button id="wBack">Back</button></p>`;
+  $("wRestart").onclick = async () => { await restartDevice(); setTimeout(async () => { if (!monPort?.readable) await openMonitor(); }, 2500); };
+  $("wTry").onclick = async () => { if (!monPort?.readable) await openMonitor(); waitForProbe(tries + 1); };
+  $("wBack").onclick = renderIntro;
 }
 renderIntro();
