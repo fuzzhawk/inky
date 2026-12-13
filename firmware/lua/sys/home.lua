@@ -108,7 +108,7 @@ function M.new()
 
   function s:open(id, data)
     if id == "deck" then app.push(require("deckview").new(data))
-    elseif id == "book" then app.push(require("reader").new(data.path))
+    elseif id == "book" then require("library").open(data.path)
     elseif id == "library" then app.push(require("library").new())
     elseif id == "settings" then app.push(require("settings").new())
     elseif id == "phone" then app.push(require("phone").new())

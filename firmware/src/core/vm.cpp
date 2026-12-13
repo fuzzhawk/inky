@@ -190,7 +190,20 @@ std::string eval(const std::string& code) {
   std::string out = g_captured; g_capture = false;
   if (!ok) return out + "error: " + g_lastError;
   int n = lua_gettop(g_L) - top;
-  for (int i = 1; i <= n; i++) { size_t l; const char* p = luaL_tolstring(g_L, top + i, &l); out.append(p, l); out += i < n ? "\t" : "\n"; lua_pop(g_L, 1); }
+  for (int i = 1; i <= n; i++) {
+    bool done = false;
+    if (lua_istable(g_L, top + i)) {   // tables print as pretty JSON (falls back to table: 0x... for cycles/functions)
+      lua_getglobal(g_L, "json");
+      if (lua_istable(g_L, -1)) {
+        lua_getfield(g_L, -1, "encode"); lua_pushvalue(g_L, top + i); lua_pushboolean(g_L, 1);
+        if (lua_pcall(g_L, 2, 1, 0) == LUA_OK && lua_isstring(g_L, -1)) { size_t l; const char* p = lua_tolstring(g_L, -1, &l); out.append(p, l); done = true; }
+        lua_pop(g_L, 1);
+      }
+      lua_pop(g_L, 1);
+    }
+    if (!done) { size_t l; const char* p = luaL_tolstring(g_L, top + i, &l); out.append(p, l); lua_pop(g_L, 1); }
+    out += i < n ? "\t" : "\n";
+  }
   lua_settop(g_L, top);
   return out;
 }

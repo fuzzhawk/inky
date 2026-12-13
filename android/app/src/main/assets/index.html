@@ -1,95 +1,444 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>inky</title>
 <style>
-  :root { --ink:#111; --paper:#f6f4ee; --line:#d8d4c8; --mute:#6b675e; }
-  * { box-sizing:border-box } body { margin:0; font:16px/1.45 system-ui,sans-serif; background:var(--paper); color:var(--ink) }
-  header { padding:18px 18px 10px; display:flex; align-items:baseline; gap:10px } h1 { margin:0; font-size:26px } #dev { color:var(--mute); font-size:14px }
-  section { margin:10px 14px; padding:14px; background:#fff; border:1px solid var(--line); border-radius:12px }
-  h2 { margin:0 0 10px; font-size:15px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute) }
-  button { font:inherit; padding:10px 14px; border-radius:10px; border:1.5px solid var(--ink); background:#fff; margin:4px 4px 4px 0 }
-  button.primary { background:var(--ink); color:#fff } input, textarea { font:inherit; width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; margin:4px 0 }
-  .row { display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid var(--line) } .row:last-child { border:0 }
-  .row small { color:var(--mute) } .hide { display:none } #status { margin:0 18px; color:var(--mute); min-height:22px; font-size:14px }
-  .tabs { display:flex; gap:6px; margin:0 14px } .tabs button { flex:1; margin:0 } .tabs button.on { background:var(--ink); color:#fff }
-  pre { white-space:pre-wrap; font-size:12px; max-height:300px; overflow:auto; background:#faf9f5; padding:8px; border-radius:8px }
-</style></head>
+  /* dark, warm and dim: this app gets used at night next to an e-paper reader */
+  :root { --bg:#15130f; --card:#1f1c17; --line:#35302800; --ink:#e9e2d2; --dim:#a39a88; --faint:#6f6758; --acc:#d9b45a; --bad:#e07a5f; --ok:#8fbf7f; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 Georgia, "Times New Roman", serif; }
+  body { padding-bottom: 68px; }
+  header { padding: 18px 16px 6px; display:flex; align-items:baseline; gap:10px; }
+  header h1 { margin:0; font: italic 600 28px/1 Georgia, serif; letter-spacing:.5px; }
+  header .st { color:var(--dim); font: 13px system-ui, sans-serif; margin-left:auto; text-align:right; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; vertical-align:middle; }
+  .dot.on { background:var(--ok); }
+  main { padding: 0 12px; }
+  section { display:none; } section.on { display:block; }
+  .card { background:var(--card); border-radius:12px; padding:14px; margin:10px 0; }
+  h2 { font: 600 13px system-ui, sans-serif; letter-spacing:1.5px; text-transform:uppercase; color:var(--acc); margin:6px 0 8px; }
+  p { margin: 6px 0; } .dim { color:var(--dim); } .small { font: 13px system-ui, sans-serif; color:var(--dim); }
+  button { font: 600 14px system-ui, sans-serif; background:#2c2820; color:var(--ink); border:1px solid #4a4335; border-radius:9px; padding:9px 13px; margin:3px 4px 3px 0; }
+  button.p { background:var(--acc); color:#1a160e; border-color:var(--acc); }
+  button.bad { color:var(--bad); }
+  button:disabled { opacity:.45; }
+  input, textarea, select { font: 15px system-ui, sans-serif; background:#0f0e0b; color:var(--ink); border:1px solid #4a4335; border-radius:8px; padding:9px; width:100%; margin:4px 0; }
+  textarea { font: 13px ui-monospace, Menlo, monospace; min-height: 120px; }
+  .row { display:flex; gap:8px; align-items:center; } .row > * { flex:1; }
+  .list { margin:0; padding:0; list-style:none; }
+  .list li { padding:10px 2px; border-bottom:1px solid #2c2820; display:flex; gap:10px; align-items:center; }
+  .list li .grow { flex:1; min-width:0; } .list li .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { font: 600 11px system-ui, sans-serif; padding:2px 7px; border-radius:20px; background:#2c2820; color:var(--dim); white-space:nowrap; }
+  .badge.ok { color:var(--ok); } .badge.new { color:var(--acc); } .badge.bad { color:var(--bad); }
+  .kv { display:grid; grid-template-columns: auto 1fr; gap:3px 12px; font: 14px system-ui, sans-serif; }
+  .kv b { color:var(--dim); font-weight:500; }
+  pre.log { font: 12px/1.35 ui-monospace, Menlo, monospace; white-space:pre-wrap; word-break:break-word; margin:0; max-height:62vh; overflow:auto; }
+  pre.log .E, pre.log .F { color:var(--bad); } pre.log .W { color:var(--acc); } pre.log .D { color:var(--faint); }
+  nav { position:fixed; left:0; right:0; bottom:0; display:flex; background:#100f0c; border-top:1px solid #2c2820; padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex:1; margin:0; border:0; border-radius:0; background:none; color:var(--faint); padding:10px 0 12px; font-size:12px; }
+  nav button.on { color:var(--acc); }
+  nav button span { display:block; font-size:19px; line-height:1.1; }
+  #toast { position:fixed; left:12px; right:12px; bottom:78px; background:#2c2820; border:1px solid #4a4335; border-radius:10px; padding:11px 13px; font: 14px system-ui, sans-serif; display:none; }
+  #screenImg { width:100%; image-rendering: pixelated; background:#fff; border-radius:6px; display:block; }
+  .bar { height:5px; background:#2c2820; border-radius:3px; overflow:hidden; margin:6px 0; } .bar i { display:block; height:100%; background:var(--acc); width:0; }
+  .crumbs { font: 13px system-ui, sans-serif; color:var(--dim); margin-bottom:6px; } .crumbs a { color:var(--acc); text-decoration:none; }
+</style>
+</head>
 <body>
-<header><h1>inky</h1><span id="dev">not connected</span></header>
-<div id="status"></div>
+<header><h1>inky</h1><div class="st" id="hdr"><span class="dot" id="dot"></span><span id="hdrText">not connected</span></div></header>
+<main>
 
-<section id="connect">
-  <h2>Connect</h2>
-  <div id="found"></div>
-  <button onclick="Native.discover()">Search again</button>
-  <input id="manual" placeholder="or type the device IP, e.g. 192.168.1.40">
-  <button onclick="useHost(document.getElementById('manual').value)">Use this address</button>
-  <p style="color:var(--mute);font-size:14px">On the device open <b>Transfer</b>. First setup with no Wi-Fi: join the phone to the <b>inky-setup</b> network, then use 192.168.4.1.</p>
+<!-- DEVICE ---------------------------------------------------------------------------------------------- -->
+<section id="s-device" class="on">
+  <div class="card" id="connectCard">
+    <h2>Connect</h2>
+    <p class="dim">On inky, open <b>phone</b> at the bottom of the home page. It joins your Wi-Fi (or makes its own network, <b>inky-setup</b>) and shows an address and a 4-digit code.</p>
+    <button class="p" onclick="discover()">Find inky</button>
+    <ul class="list" id="found"></ul>
+    <div class="row"><input id="addr" placeholder="address, e.g. 192.168.1.40" inputmode="url"><button onclick="useAddr()" style="flex:0">Use</button></div>
+    <div id="pairBox" style="display:none">
+      <p class="dim">Enter the pairing code shown on the device:</p>
+      <div class="row"><input id="code" inputmode="numeric" maxlength="4" placeholder="0000"><button class="p" onclick="pair()" style="flex:0">Pair</button></div>
+    </div>
+    <p class="small" id="connStatus"></p>
+  </div>
+  <div class="card" id="infoCard" style="display:none">
+    <h2>Device</h2>
+    <div class="kv" id="info"></div>
+    <p style="margin-top:10px"><button onclick="refreshInfo()">Refresh</button><button onclick="forget()">Forget device</button></p>
+  </div>
+  <div class="card" id="wifiCard" style="display:none">
+    <h2>Home Wi-Fi</h2>
+    <p class="dim">inky joins this network next time you open its Phone link page.</p>
+    <input id="ssid" placeholder="network name"><input id="pass" type="password" placeholder="password">
+    <button onclick="saveWifi()">Save on device</button>
+  </div>
 </section>
 
-<section id="pair" class="hide">
-  <h2>Pair</h2><p>Enter the 4-digit code shown on the e-ink screen.</p>
-  <input id="code" inputmode="numeric" maxlength="4"><button class="primary" onclick="pair()">Pair</button>
+<!-- DECKS ----------------------------------------------------------------------------------------------- -->
+<section id="s-decks">
+  <div class="card">
+    <h2>This week's decks</h2>
+    <p class="dim" id="feedNote">The deck feed is rebuilt weekly. Sync copies new and changed decks to the device; unchanged decks are skipped.</p>
+    <button class="p" id="syncBtn" onclick="syncDecks()">Sync decks</button><button onclick="loadFeed()">Check feed</button>
+    <div class="bar" id="syncBar" style="display:none"><i></i></div>
+    <ul class="list" id="feedList"></ul>
+  </div>
+  <div class="card">
+    <h2>On the device</h2>
+    <ul class="list" id="devDecks"></ul>
+    <button onclick="loadDevDecks()">Refresh</button>
+  </div>
+  <div class="card">
+    <h2>Feed address</h2>
+    <input id="feedUrl"><button onclick="saveFeed()">Save</button><button onclick="resetFeed()">Default</button>
+  </div>
 </section>
 
-<div id="main" class="hide">
-  <div class="tabs"><button data-t="send" class="on">Send</button><button data-t="files">Files</button><button data-t="feeds">Feeds</button><button data-t="device">Device</button></div>
-  <section data-p="send">
-    <h2>Send to inky</h2>
-    <button class="primary" onclick="Native.pick('book')">Book (epub, txt, fb2, html, text PDF)</button>
-    <button onclick="Native.pick('pdf-render')">PDF as page images</button>
-    <button onclick="Native.pick('video')">Video clip (1-bit)</button>
-    <p style="color:var(--mute);font-size:14px">Use “PDF as page images” for scanned, image-heavy or complex PDFs. The phone renders and dithers each page to 480×800, so the device only shows bitmaps. Files shared to inky from other apps are converted automatically.</p>
-  </section>
-  <section data-p="files" class="hide"><h2 id="cwd">books</h2><div id="list"></div><button onclick="ls('books')">Books</button><button onclick="ls('video')">Videos</button></section>
-  <section data-p="feeds" class="hide"><h2>Feed sources</h2><p style="color:var(--mute);font-size:14px">One per line: <code>Name|https://feed.url</code></p>
-    <textarea id="feeds" rows="14"></textarea><button class="primary" onclick="saveFeeds()">Save</button></section>
-  <section data-p="device" class="hide"><h2>Wi-Fi for the device</h2>
-    <input id="ssid" placeholder="network name"><input id="pass" placeholder="password" type="password"><button class="primary" onclick="setWifi()">Save Wi-Fi</button>
-    <h2 style="margin-top:16px">Night light</h2>
-    <label>Brightness <input type="range" min="0" max="100" id="light" onchange="setCfg('light',this.value)"></label>
-    <label>Warmth <input type="range" min="0" max="100" id="warm" onchange="setCfg('warmth',this.value)"></label>
-    <button onclick="setCfg('dark','1')">Dark mode on</button><button onclick="setCfg('dark','0')">off</button>
-    <h2 style="margin-top:16px">Device log</h2><button onclick="api('GET','/api/log','',r=>document.getElementById('log').textContent=r)">Refresh</button><pre id="log"></pre>
-    <button onclick="forget()">Forget this device</button></section>
-</div>
+<!-- LIBRARY --------------------------------------------------------------------------------------------- -->
+<section id="s-library">
+  <div class="card">
+    <h2>Add to the library</h2>
+    <p class="dim">EPUB, TXT, HTML, FB2 and Markdown go across as they are. PDFs are drawn page by page on the phone into a page book, which shows the real layout and pictures.</p>
+    <button class="p" onclick="Native.pick('book')">Send a book</button><button onclick="Native.pick('pdf')">Send a PDF as pages</button>
+    <div class="bar" id="upBar" style="display:none"><i></i></div>
+    <p class="small" id="upStatus"></p>
+  </div>
+  <div class="card"><h2>Books on the device</h2><ul class="list" id="books"></ul><button onclick="loadBooks()">Refresh</button></div>
+</section>
+
+<!-- FILES ----------------------------------------------------------------------------------------------- -->
+<section id="s-files">
+  <div class="card">
+    <h2>Files</h2>
+    <p class="small">Everything inky runs lives here, under <b>inky/</b> on the SD card. <i>factory</i> files are built into the firmware; saving one makes an SD copy that takes its place. Reload scripts to apply changes.</p>
+    <div class="crumbs" id="crumbs"></div>
+    <ul class="list" id="files"></ul>
+    <p><button onclick="Native.pick('file')">Upload here</button><button onclick="newFile()">New file</button><button onclick="reloadScripts()">Reload scripts</button></p>
+  </div>
+  <div class="card" id="editor" style="display:none">
+    <h2 id="edName"></h2>
+    <textarea id="edText" spellcheck="false" style="min-height:50vh"></textarea>
+    <p><button class="p" onclick="saveFile()">Save</button><button onclick="saveFile(true)">Save and reload</button><button onclick="closeEditor()">Close</button></p>
+  </div>
+</section>
+
+<!-- LOG ------------------------------------------------------------------------------------------------- -->
+<section id="s-log">
+  <div class="card">
+    <div class="row" style="margin-bottom:6px">
+      <select id="logLevel" onchange="resetLog()"><option value="0">everything</option><option value="1" selected>info and up</option><option value="2">warnings and errors</option><option value="3">errors only</option></select>
+      <button onclick="resetLog()" style="flex:0">Reload</button>
+    </div>
+    <pre class="log" id="log"></pre>
+  </div>
+  <div class="card"><h2>Last crash</h2><pre class="log" id="crash"></pre><button onclick="loadCrash()">Load crash report</button></div>
+</section>
+
+<!-- TOOLS ----------------------------------------------------------------------------------------------- -->
+<section id="s-tools">
+  <div class="card">
+    <h2>Screen</h2>
+    <img id="screenImg" alt="" onclick="tapScreen(event)">
+    <p><button class="p" onclick="loadScreen()">Capture</button><button onclick="sendBtn('prev')">‹ Prev</button><button onclick="sendBtn('next')">Next ›</button><button onclick="sendBtn('home')">Home</button></p>
+    <p class="small">Tap the picture to tap the device there.</p>
+  </div>
+  <div class="card">
+    <h2>Lua console</h2>
+    <textarea id="lua" spellcheck="false">return sys.stats()</textarea>
+    <p><button class="p" onclick="runLua()">Run</button><button onclick="luaSample()">Example</button></p>
+    <pre class="log" id="luaOut"></pre>
+  </div>
+  <div class="card">
+    <h2>Recovery</h2>
+    <p class="dim">Reload restarts the scripts. Safe mode stops them and shows a plain status page. Restore system scripts deletes SD copies of the built-in <b>sys/</b> files, so the factory versions run again (decks, books and settings are kept).</p>
+    <button onclick="reloadScripts()">Reload scripts</button><button onclick="post('/api/safe').then(()=>toast('Safe mode'))">Safe mode</button><button class="bad" onclick="factory()">Restore system scripts</button>
+  </div>
+  <div class="card">
+    <h2>Settings on the device</h2>
+    <div class="kv" id="settings"></div>
+    <div class="row"><input id="setKey" placeholder="key"><input id="setVal" placeholder="value"><button onclick="setSetting()" style="flex:0">Set</button></div>
+  </div>
+  <div class="card small">inky companion <span id="appVer"></span></div>
+</section>
+</main>
+
+<div id="toast"></div>
+<nav>
+  <button class="on" data-s="device"><span>☾</span>Device</button>
+  <button data-s="decks"><span>❖</span>Decks</button>
+  <button data-s="library"><span>❦</span>Library</button>
+  <button data-s="files"><span>⌂</span>Files</button>
+  <button data-s="log"><span>≡</span>Log</button>
+  <button data-s="tools"><span>✦</span>Tools</button>
+</nav>
 
 <script>
-let base = localStorage.base || '', token = localStorage.token || '', cwd = 'books';
-const cb = {}; let nid = 1; const $ = id => document.getElementById(id);
-function status(s) { $('status').textContent = s }
-function api(m, path, body, done) { const id = nid++; cb[id] = done; Native.http(id, m, base + path, token, body || '') }
-window.onHttp = (id, code, body) => { const f = cb[id]; delete cb[id];
-  if (code === 401 && token) { token = ''; delete localStorage.token; show(); status('Pairing expired. Pair again.'); return }
-  if (code < 0) { status('Cannot reach device: ' + body); return } f && f(body, code) }
-window.onStatus = s => status(s)
-window.onProgress = s => status(s)
-window.onDevice = (name, host, port) => {
-  const b = document.createElement('button'); b.className = 'primary'; b.textContent = `${name} · ${host}`;
-  b.onclick = () => useHost(host + (port && port != 80 ? ':' + port : '')); $('found').appendChild(b); status('Found ' + name);
-  if (!base) useHost(host + (port && port != 80 ? ':' + port : ''))
+"use strict";
+const DEFAULT_FEED = "https://fuzzhawk.github.io/inky/decks/index.json";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const S = { base: localStorage.base || "", token: localStorage.token || "", feed: localStorage.feed || DEFAULT_FEED, tab: "device", cwd: "", logSince: 0, logTimer: null, editing: null };
+
+// ---------------- native bridge (promises over callbacks) ----------------
+let nextId = 1; const pending = {};
+function call(fn) { return new Promise((res) => { const id = nextId++; pending[id] = res; fn(id); }); }
+window.onHttp = (id, status, body) => { const r = pending[id]; delete pending[id]; r && r({ status, body }); };
+window.onFetched = (id, status, path) => { const r = pending[id]; delete pending[id]; r && r({ status, path }); };
+window.onUploaded = (id, status, body) => { const r = pending[id]; delete pending[id]; r && r({ status, body }); };
+const progressFns = {}; window.onProgress = (id, pct) => { progressFns[id] && progressFns[id](pct); };
+window.onStatus = (m) => { $("connStatus").textContent = m; $("upStatus").textContent = m; };
+window.onBack = () => { if (S.editing) { closeEditor(); return true; } if (S.tab !== "device") { show("device"); return true; } return false; };
+
+function req(method, path, body = "") {
+  return call((id) => Native.http(id, method, S.base + path, S.token, body)).then((r) => {
+    if (r.status === 401 && S.token) { setConn(false, "pairing lost: pair again"); }
+    return r;
+  });
 }
-function useHost(h) { if (!h) return; base = 'http://' + h.replace(/^https?:\/\//, ''); localStorage.base = base;
-  api('GET', '/api/info', '', (r, c) => { if (c == 200) { $('dev').textContent = h + ' · ' + JSON.parse(r).battery + '%'; show() } }) }
-function show() { $('connect').classList.toggle('hide', !!(base && token)); $('pair').classList.toggle('hide', !base || !!token); $('main').classList.toggle('hide', !token); if (token) { ls(cwd); loadFeeds() } }
-function pair() { api('POST', '/api/pair', $('code').value.trim(), (r, c) => { if (c == 200) { token = JSON.parse(r).token; localStorage.token = token; status('Paired'); show() } else status('Wrong code') }) }
-function forget() { token = ''; base = ''; delete localStorage.token; delete localStorage.base; show(); Native.discover() }
-window.onFileReady = (local, dest, size) => { status(`Sending ${dest} (${(size / 1048576).toFixed(1)} MB)`); Native.upload(local, base, dest, token) }
-window.onUploaded = (dest, code, body) => { status(code == 200 ? `Sent ${dest}` : `Upload failed: ${body}`); if (code == 200) ls(dest.split('/')[0]) }
-function ls(dir) { cwd = dir; $('cwd').textContent = dir; api('GET', '/api/ls?path=' + encodeURIComponent(dir), '', r => {
-  const L = $('list'); L.innerHTML = ''; const items = JSON.parse(r);
-  if (!items.length) L.innerHTML = '<p style="color:var(--mute)">empty</p>';
-  for (const it of items) { const d = document.createElement('div'); d.className = 'row';
-    const p = dir + '/' + it.name; d.innerHTML = `<span>${it.dir ? '📁 ' : ''}${it.name.replace(/</g,'&lt;')}<br><small>${it.dir ? '' : (it.size / 1024).toFixed(0) + ' KB'}</small></span>`;
-    const o = document.createElement('button'); o.textContent = it.dir ? 'Open' : 'Show on inky'; o.onclick = () => it.dir ? ls(p) : api('POST', '/api/open?path=' + encodeURIComponent(p), '', () => status('Opened on device'));
-    const x = document.createElement('button'); x.textContent = 'Delete'; x.onclick = () => { if (confirm('Delete ' + it.name + '?')) api('DELETE', '/api/file?path=' + encodeURIComponent(p), '', () => ls(dir)) };
-    const s = document.createElement('span'); s.append(o, x); d.append(s); L.append(d) } }) }
-function loadFeeds() { api('GET', '/api/feeds', '', r => $('feeds').value = r) }
-function saveFeeds() { api('PUT', '/api/feeds', $('feeds').value, () => status('Feed list saved')) }
-function setWifi() { api('POST', '/api/wifi', $('ssid').value + '\n' + $('pass').value, () => status('Wi-Fi saved. The device will use it next time it connects.')) }
-function setCfg(k, v) { api('POST', `/api/settings?key=${k}&value=${v}`, '', () => status(k + ' = ' + v)) }
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x == b));
-  document.querySelectorAll('[data-p]').forEach(p => p.classList.toggle('hide', p.dataset.p != b.dataset.t)) })
-if (base) useHost(base.replace('http://', '')); Native.discover(); show()
-</script></body></html>
+const get = (p) => req("GET", p), post = (p, b = "") => req("POST", p, b);
+async function getJson(p) { const r = await get(p); if (r.status !== 200) throw new Error(r.status === -1 ? "inky isn't reachable (is its Phone link page open?)" : `HTTP ${r.status}: ${r.body}`); return JSON.parse(r.body); }
+function uploadFile(local, dest, onPct, deleteAfter = true) {
+  return call((id) => { if (onPct) progressFns[id] = onPct; Native.upload(id, local, S.base, dest, S.token, deleteAfter); })
+    .then((r) => { if (r.status !== 200) throw new Error(`upload of ${dest} failed: ${r.status} ${r.body}`); return r; });
+}
+const qp = (p) => encodeURIComponent(p);
+
+function toast(m, ms = 2600) { const t = $("toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), ms); }
+function setConn(on, text) { $("dot").className = "dot" + (on ? " on" : ""); $("hdrText").textContent = text; }
+
+// ---------------- tabs ----------------
+function show(tab) {
+  S.tab = tab;
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === "s-" + tab));
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.s === tab));
+  clearInterval(S.logTimer); S.logTimer = null;
+  if (!S.base || !S.token) { if (tab !== "device" && tab !== "decks") toast("Connect to inky first (Device tab)."); }
+  if (tab === "decks") { loadFeed(); if (S.token) loadDevDecks(); }
+  if (!S.token) return;
+  if (tab === "library") loadBooks();
+  if (tab === "files") loadDir(S.cwd);
+  if (tab === "log") { resetLog(); S.logTimer = setInterval(pollLog, 3000); }
+  if (tab === "tools") { loadSettings(); }
+}
+document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => show(b.dataset.s)));
+
+// ---------------- connect & pair ----------------
+function discover() { $("found").innerHTML = ""; Native.discover(); }
+window.onDevice = (name, ip, port) => {
+  const base = `http://${ip}${port && port !== 80 ? ":" + port : ""}`;
+  if ([...$("found").children].some((li) => li.dataset.base === base)) return;
+  const li = document.createElement("li"); li.dataset.base = base;
+  li.innerHTML = `<div class="grow"><div class="t">${esc(name)}</div><div class="small">${esc(base)}</div></div><button class="p">Choose</button>`;
+  li.querySelector("button").onclick = () => choose(base);
+  $("found").appendChild(li);
+};
+function useAddr() { let a = $("addr").value.trim(); if (!a) return; if (!/^https?:\/\//.test(a)) a = "http://" + a; choose(a.replace(/\/$/, "")); }
+async function choose(base) {
+  if (base !== S.base) { S.token = ""; localStorage.removeItem("token"); }
+  S.base = base; localStorage.base = base; Native.stopDiscover();
+  try {
+    const info = await getJson("/api/info");
+    if (S.token) { await afterPair(); return; }
+    $("pairBox").style.display = "block"; $("connStatus").textContent = `Found inky ${info.version} at ${base}.`; $("code").focus();
+  } catch (e) { $("connStatus").textContent = e.message; }
+}
+async function pair() {
+  const r = await post("/api/pair", $("code").value.trim());
+  if (r.status !== 200) { $("connStatus").textContent = r.status === 401 ? "Wrong code. (After 5 wrong tries the device stops pairing until you reopen its Phone link page.)" : "Pairing failed: " + r.body; return; }
+  S.token = JSON.parse(r.body).token; localStorage.token = S.token; $("pairBox").style.display = "none"; $("code").value = "";
+  await afterPair();
+}
+async function afterPair() { setConn(true, S.base.replace("http://", "")); await refreshInfo(); $("infoCard").style.display = $("wifiCard").style.display = "block"; }
+function forget() { S.base = S.token = ""; localStorage.removeItem("base"); localStorage.removeItem("token"); setConn(false, "not connected"); $("infoCard").style.display = $("wifiCard").style.display = "none"; }
+async function refreshInfo() {
+  try {
+    const i = await getJson("/api/info"); setConn(true, S.base.replace("http://", ""));
+    const rows = [["firmware", `${i.version} (${i.build})`], ["battery", `${i.battery}%${i.charging ? " · charging" : ""}`], ["up", fmtUp(i.uptime_s)],
+      ["scripts", `${i.lua_kb} KB (peak ${i.lua_peak_kb} of ${i.lua_limit_kb})`], ["memory free", `${i.heap_kb} KB heap · ${i.psram_kb} KB PSRAM`],
+      ["errors", `${i.errors} errors · ${i.warnings} warnings · ${i.script_errors} script errors`], ["SD card", i.sd ? "yes" : "missing: nothing can be saved"],
+      ["mode", i.safe_mode ? "SAFE MODE (see Log)" : "running"]];
+    $("info").innerHTML = rows.map(([k, v]) => `<b>${k}</b><span>${esc(v)}</span>`).join("");
+  } catch (e) { setConn(false, "offline"); $("info").innerHTML = `<span class="small">${esc(e.message)}</span>`; }
+}
+const fmtUp = (s) => (s > 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)} min ${s % 60} s`);
+async function saveWifi() { const r = await post("/api/wifi", $("ssid").value.trim() + "\n" + $("pass").value); toast(r.status === 200 ? "Saved. inky uses it next time." : "Failed: " + r.body); }
+
+// ---------------- decks ----------------
+let feed = null;
+function feedBase() { return S.feed.replace(/[^/]*$/, ""); }
+async function loadFeed() {
+  $("feedUrl").value = S.feed;
+  const r = await call((id) => Native.http(id, "GET", S.feed + "?t=" + Date.now(), "", ""));
+  if (r.status !== 200) { $("feedList").innerHTML = `<li class="small">Couldn't load the feed (${r.status}). Check the phone's internet connection.</li>`; return; }
+  try { feed = JSON.parse(r.body); } catch { $("feedList").innerHTML = `<li class="small">The feed isn't valid JSON.</li>`; return; }
+  const dev = S.token ? await deviceBuilds() : {};
+  $("feedList").innerHTML = feed.decks.map((d) => {
+    const st = !S.token ? "" : dev[d.id] === d.build ? `<span class="badge ok">on device</span>` : dev[d.id] ? `<span class="badge new">update</span>` : `<span class="badge new">new</span>`;
+    return `<li><div class="grow"><div class="t">${esc(d.title)}</div><div class="small">${esc(d.subtitle || "")} · ${d.groups} groups · ${d.cards} cards · ${Math.round(d.bytes / 1024)} KB</div></div>${st}</li>`;
+  }).join("") || `<li class="small">The feed has no decks yet.</li>`;
+}
+async function deviceBuilds() {
+  const out = {};
+  try {
+    const list = await getJson("/api/files?path=decks");
+    for (const e of list.filter((x) => x.dir)) {
+      const r = await get(`/api/file?path=${qp("decks/" + e.name + "/deck.json")}`);
+      if (r.status === 200) { try { out[e.name] = JSON.parse(r.body).build || "?"; } catch { out[e.name] = "?"; } }
+    }
+  } catch {}
+  return out;
+}
+async function syncDecks() {
+  if (!S.token) { toast("Connect to inky first."); return; }
+  const btn = $("syncBtn"); btn.disabled = true; const bar = $("syncBar"); bar.style.display = "block";
+  try {
+    if (!feed) await loadFeed(); if (!feed) throw new Error("no feed");
+    const dev = await deviceBuilds();
+    const todo = feed.decks.filter((d) => dev[d.id] !== d.build);
+    const total = todo.reduce((a, d) => a + d.bytes, 0) || 1; let done = 0;
+    if (!todo.length) { toast("All decks are up to date."); return; }
+    for (const d of todo) {
+      toast(`Syncing ${d.title}…`, 60000);
+      await req("DELETE", `/api/file?path=${qp("decks/" + d.id)}&tree=1`);
+      for (const f of d.files) {
+        const dl = await call((id) => Native.fetch(id, feedBase() + d.id + "/" + f.path));
+        if (dl.status !== 200) throw new Error(`download of ${d.id}/${f.path} failed (${dl.status})`);
+        await uploadFile(dl.path, `decks/${d.id}/${f.path}`);
+        done += f.size; bar.firstElementChild.style.width = Math.round((done * 100) / total) + "%";
+      }
+    }
+    toast(`Synced ${todo.length} deck${todo.length > 1 ? "s" : ""}. They appear on inky's home page.`);
+    await loadFeed(); await loadDevDecks();
+  } catch (e) { toast("Sync stopped: " + e.message, 6000); }
+  finally { btn.disabled = false; bar.style.display = "none"; bar.firstElementChild.style.width = "0"; }
+}
+async function loadDevDecks() {
+  try {
+    const list = (await getJson("/api/files?path=decks")).filter((x) => x.dir);
+    $("devDecks").innerHTML = list.map((e) => `<li><div class="grow t">${esc(e.name)}</div>${e.factory ? '<span class="badge">built in</span>' : `<button class="bad" onclick="delDeck('${esc(e.name)}')">Remove</button>`}</li>`).join("") || `<li class="small">No decks.</li>`;
+  } catch (e) { $("devDecks").innerHTML = `<li class="small">${esc(e.message)}</li>`; }
+}
+async function delDeck(id) { if (!confirm(`Remove the deck "${id}" from inky?`)) return; await req("DELETE", `/api/file?path=${qp("decks/" + id)}&tree=1`); loadDevDecks(); loadFeed(); }
+function saveFeed() { S.feed = $("feedUrl").value.trim() || DEFAULT_FEED; localStorage.feed = S.feed; loadFeed(); }
+function resetFeed() { $("feedUrl").value = DEFAULT_FEED; saveFeed(); }
+
+// ---------------- library & picked files ----------------
+async function loadBooks() {
+  try {
+    const list = await getJson("/api/files?path=books");
+    $("books").innerHTML = list.map((e) => `<li><div class="grow"><div class="t">${esc(e.name.replace(/\.pages$/, ""))}</div><div class="small">${e.dir ? "page book" : Math.round(e.size / 1024) + " KB"}</div></div><button class="bad" onclick="delBook('${esc(e.name)}', ${e.dir})">Delete</button></li>`).join("") || `<li class="small">No books yet.</li>`;
+  } catch (e) { $("books").innerHTML = `<li class="small">${esc(e.message)}</li>`; }
+}
+async function delBook(name, dir) { if (!confirm(`Delete "${name}" from inky?`)) return; await req("DELETE", `/api/file?path=${qp("books/" + name)}${dir ? "&tree=1" : ""}`); loadBooks(); }
+window.onPicked = async (kind, name, files) => {
+  if (!S.token) { toast("Connect to inky first, then send the file again."); files.forEach((f) => Native.deleteLocal(f.local)); return; }
+  const folder = kind === "file" ? S.cwd : "books";
+  if (kind === "file") show("files"); else if (S.tab !== "library") show("library");
+  const bar = $("upBar"); bar.style.display = "block";
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i]; const dest = (folder ? folder + "/" : "") + f.rel;
+      $("upStatus").textContent = files.length > 1 ? `Sending ${name}: page ${i + 1} of ${files.length}` : `Sending ${name}…`;
+      await uploadFile(f.local, dest, (p) => { if (files.length === 1) bar.firstElementChild.style.width = p + "%"; });
+      if (files.length > 1) bar.firstElementChild.style.width = Math.round(((i + 1) * 100) / files.length) + "%";
+    }
+    if (kind === "pdf") Native.deleteLocal(files[0].local.replace(/\/[^/]*$/, ""));
+    $("upStatus").textContent = `${name} is on inky.`; toast(`Sent ${name}.`);
+    if (kind === "file") loadDir(S.cwd); else loadBooks();
+  } catch (e) { $("upStatus").textContent = e.message; toast(e.message, 6000); }
+  finally { bar.style.display = "none"; bar.firstElementChild.style.width = "0"; }
+};
+
+// ---------------- files ----------------
+async function loadDir(path) {
+  S.cwd = path; closeEditor();
+  const parts = path ? path.split("/") : [];
+  $("crumbs").innerHTML = `<a href="#" onclick="loadDir('');return false">inky</a>` + parts.map((p, i) => ` / <a href="#" onclick="loadDir('${esc(parts.slice(0, i + 1).join("/"))}');return false">${esc(p)}</a>`).join("");
+  try {
+    const list = await getJson(`/api/files?path=${qp(path)}`);
+    list.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+    $("files").innerHTML = list.map((e) => {
+      const p = (path ? path + "/" : "") + e.name;
+      return `<li><div class="grow" onclick="${e.dir ? `loadDir('${esc(p)}')` : `openFile('${esc(p)}')`}"><div class="t">${e.dir ? "▸ " : ""}${esc(e.name)}</div><div class="small">${e.dir ? "folder" : fmtSize(e.size)}</div></div>${e.factory ? '<span class="badge">factory</span>' : ""}${e.factory ? "" : `<button class="bad" onclick="delFile('${esc(p)}', ${e.dir})">✕</button>`}</li>`;
+    }).join("") || `<li class="small">Empty.</li>`;
+  } catch (e) { $("files").innerHTML = `<li class="small">${esc(e.message)}</li>`; }
+}
+const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B");
+const TEXT = /\.(lua|json|txt|md|html?|css|log)$/i;
+async function openFile(p) {
+  if (!TEXT.test(p)) { toast("Only text files open here (Lua, JSON, Markdown, text)."); return; }
+  const r = await get(`/api/file?path=${qp(p)}`);
+  if (r.status !== 200) { toast("Couldn't read " + p); return; }
+  S.editing = p; $("edName").textContent = p; $("edText").value = r.body; $("editor").style.display = "block"; $("editor").scrollIntoView();
+}
+function newFile() { const n = prompt("New file name (in " + (S.cwd || "inky") + "):", "notes.txt"); if (!n) return; S.editing = (S.cwd ? S.cwd + "/" : "") + n; $("edName").textContent = S.editing; $("edText").value = ""; $("editor").style.display = "block"; }
+function closeEditor() { S.editing = null; $("editor").style.display = "none"; }
+async function saveFile(reload) {
+  const p = S.editing; if (!p) return;
+  if (/\.json$/i.test(p)) { try { JSON.parse($("edText").value); } catch (e) { if (!confirm("This isn't valid JSON (" + e.message + "). Save anyway?")) return; } }
+  const r = await req("PUT", `/api/file?path=${qp(p)}`, $("edText").value);
+  if (r.status !== 200) { toast("Save failed: " + r.body); return; }
+  toast("Saved " + p); loadDir(S.cwd); S.editing = p; $("editor").style.display = "block";
+  if (reload) reloadScripts();
+}
+async function delFile(p, dir) { if (!confirm(`Delete ${p}${dir ? " and everything in it" : ""}?`)) return; await req("DELETE", `/api/file?path=${qp(p)}${dir ? "&tree=1" : ""}`); loadDir(S.cwd); }
+async function reloadScripts() { const r = await post("/api/reload"); toast(r.status === 200 ? "Scripts reloaded." : "Reload failed: " + r.body); }
+async function factory() { if (!confirm("Delete SD copies of the system scripts (sys/) so the built-in versions run again?")) return; const r = await post("/api/factory-restore"); toast(r.status === 200 ? "System scripts restored." : "Failed: " + r.body); }
+
+// ---------------- log ----------------
+function resetLog() { S.logSince = 0; $("log").innerHTML = ""; pollLog(); }
+async function pollLog() {
+  if (!S.token) return;
+  const r = await get(`/api/log?since=${S.logSince}&level=${$("logLevel").value}&max=400`);
+  if (r.status !== 200) return;
+  const lines = r.body.split("\n").filter(Boolean); if (!lines.length) return;
+  const el = $("log"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  for (const l of lines) {
+    const seq = parseInt(l, 10); if (seq > S.logSince) S.logSince = seq;
+    const lv = (l.match(/\] ([DIWEF]) /) || [])[1] || "I";
+    const s = document.createElement("span"); s.className = lv; s.textContent = l + "\n"; el.appendChild(s);
+  }
+  while (el.childNodes.length > 1500) el.removeChild(el.firstChild);
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+async function loadCrash() { const r = await get("/api/crash"); $("crash").textContent = r.status === 200 ? (r.body || "No crash recorded.") : "Couldn't load: " + r.body; }
+
+// ---------------- tools ----------------
+async function loadScreen() {
+  const r = await call((id) => Native.httpB64(id, S.base + "/api/screen", S.token));
+  if (r.status !== 200) { toast("Capture failed (" + r.status + ")"); return; }
+  $("screenImg").src = "data:image/bmp;base64," + r.body;
+}
+async function tapScreen(ev) {
+  const img = $("screenImg"); if (!img.naturalWidth) return;
+  const rc = img.getBoundingClientRect();
+  const x = Math.round(((ev.clientX - rc.left) * img.naturalWidth) / rc.width), y = Math.round(((ev.clientY - rc.top) * img.naturalHeight) / rc.height);
+  await post(`/api/input?type=tap&x=${x}&y=${y}`); setTimeout(loadScreen, 1200);
+}
+async function sendBtn(name) { await post(`/api/input?type=button&name=${name}`); setTimeout(loadScreen, 1200); }
+async function runLua() {
+  $("luaOut").textContent = "…";
+  const r = await post("/api/eval", $("lua").value);
+  $("luaOut").textContent = r.status === 200 ? r.body : `HTTP ${r.status}: ${r.body}`;
+}
+function luaSample() {
+  $("lua").value = `-- draw straight onto the screen, then show it\ngfx.clear()\ngfx.text("Hello from the phone", 0, 360, {font = "fell_title", align = "center", width = gfx.W})\nscreen.show("full")\nreturn "drawn at " .. sys.date("%H:%M")`;
+}
+async function loadSettings() {
+  try {
+    const s = await getJson("/api/settings");
+    $("settings").innerHTML = Object.keys(s).sort().map((k) => `<b>${esc(k)}</b><span onclick="$('setKey').value='${esc(k)}';$('setVal').value=this.textContent">${esc(s[k])}</span>`).join("") || `<span class="small">defaults</span>`;
+  } catch (e) { $("settings").innerHTML = `<span class="small">${esc(e.message)}</span>`; }
+}
+async function setSetting() { const k = $("setKey").value.trim(); if (!k) return; const r = await post(`/api/settings?key=${qp(k)}&value=${qp($("setVal").value)}`); toast(r.status === 200 ? `${k} set` : "Failed: " + r.body); loadSettings(); }
+
+// ---------------- start ----------------
+try { $("appVer").textContent = Native.appVersion(); } catch {}
+if (S.base) { $("addr").value = S.base.replace("http://", ""); }
+if (S.base && S.token) afterPair().catch(() => setConn(false, "offline"));
+</script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+#include <random>
 #include <chrono>
 // Desktop simulator HAL: virtual clock, scripted input, PNG screenshots of what the panel would show.
 #ifdef INKY_SIM
@@ -22,6 +23,7 @@ SimStats g_simStats;
 namespace hal {
 void init() { memset(g_shown, 255, sizeof g_shown); }
 uint32_t millis() { return g_now; }
+uint32_t random32() { static std::random_device rd; return rd(); }
 uint32_t cpuMs() { return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void delayMs(uint32_t ms) { g_now += ms; }
 void* bigAlloc(size_t n) { return calloc(1, n ? n : 1); }

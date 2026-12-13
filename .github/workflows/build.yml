@@ -3,6 +3,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"   # Mondays: rebuild the weekly decks and redeploy the site
 
 permissions:
   contents: read
@@ -106,6 +108,12 @@ jobs:
         with: { name: inky-firmware-gen1, path: site/firmware }
       - uses: actions/download-artifact@v4
         with: { name: inky-companion-apk, path: site/android }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build the deck feed (site/decks, read by the phone app)
+        run: |
+          pip install pillow
+          python3 tools/deckc.py decks/*/*.deck.md --out site/decks --index
       - name: Assemble site
         run: |
           cp flasher/*.html flasher/*.js site/

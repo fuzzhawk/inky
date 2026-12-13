@@ -44,8 +44,15 @@ void handle(HttpReq& rq, HttpRes& rs) {
   if (P == "/api/info") { rs.body = info(); return; }
   if (P == "/api/pair" && rq.method == "POST") {
     std::string body; rq.readBody(body, 64); while (!body.empty() && isspace((unsigned char)body.back())) body.pop_back();
-    if (g_code.empty() || body != g_code) { rs.status = 401; rs.body = "{\"error\":\"wrong code\"}"; LOGW("api", "pairing attempt with a wrong code"); return; }
-    char tok[33]; for (int i = 0; i < 32; i++) tok[i] = "0123456789abcdef"[rand() % 16]; tok[32] = 0;
+    static int fails = 0;
+    if (g_code.empty() || body != g_code) {
+      rs.status = 401; rs.body = "{\"error\":\"wrong code\"}"; LOGW("api", "pairing attempt with a wrong code");
+      // a 4-digit code can be guessed: after 5 misses pairing stops until the Phone link page is opened again
+      if (!g_code.empty() && ++fails >= 5) { g_code.clear(); fails = 0; LOGW("api", "5 wrong pairing codes: pairing disabled until the Phone link page is reopened"); }
+      return;
+    }
+    fails = 0;
+    char tok[33]; for (int i = 0; i < 32; i++) tok[i] = "0123456789abcdef"[hal::random32() & 15]; tok[32] = 0;
     settings::set("api_token", tok); rs.body = std::string("{\"token\":\"") + tok + "\"}"; LOGI("api", "phone paired"); return;
   }
   std::string tok = settings::get("api_token"); std::string given = rq.header("x-inky-token"); if (given.empty()) given = rq.param("token");
@@ -74,7 +81,8 @@ void handle(HttpReq& rq, HttpRes& rs) {
     }
     if (rq.method == "DELETE") {
       bool ok = rq.param("tree") == "1" ? vfs::removeTree(path) : vfs::remove(path);
-      LOGI("api", "delete %s: %s", path.c_str(), ok ? "ok" : "failed"); rs.body = ok ? "{\"ok\":true}" : "{\"ok\":false}"; return;
+      bool there = vfs::onSd(path);
+      LOGI("api", "delete %s: %s", path.c_str(), ok ? "ok" : there ? "FAILED" : "nothing on the SD card to delete"); rs.body = ok ? "{\"ok\":true}" : "{\"ok\":false}"; return;
     }
     if (rq.method == "PUT" || rq.method == "POST") {
       if (path.empty() || !hal::sdMounted()) { rs.status = 400; rs.body = "{\"error\":\"no path or no SD card\"}"; return; }
@@ -122,8 +130,7 @@ std::string pairingCode() { return g_code; }
 bool apMode() { return g_ap; }
 bool serverStart() {
   if (g_on) return true;
-  srand(hal::millis() ^ (unsigned)time(nullptr));
-  char b[8]; snprintf(b, sizeof b, "%04d", rand() % 10000); g_code = b;
+  char b[8]; snprintf(b, sizeof b, "%04u", (unsigned)(hal::random32() % 10000)); g_code = b;
   std::string ssid = settings::get("wifi_ssid"), pass = settings::get("wifi_pass");
   g_ap = false;
   if (ssid.empty() || !hal::wifiConnect(ssid.c_str(), pass.c_str(), 15000)) {

@@ -8,15 +8,22 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import kotlin.concurrent.thread
 
-/** WebView shell. UI lives in assets/index.html; this class gives it discovery, HTTP to the LAN device, files and converters. */
+/**
+ * WebView shell. The UI lives in assets/index.html; this class gives it what a web page can't do on its own:
+ * mDNS discovery, HTTP to the device on the LAN (and to the deck feed), local files, the file picker and the
+ * PDF renderer. Every call is asynchronous and answers through a JS callback.
+ */
 class MainActivity : Activity() {
   private lateinit var web: WebView
   private var nsd: NsdManager? = null
@@ -29,6 +36,7 @@ class MainActivity : Activity() {
     web = WebView(this)
     web.settings.javaScriptEnabled = true
     web.settings.domStorageEnabled = true
+    web.setBackgroundColor(0xFF15130F.toInt())
     web.addJavascriptInterface(Bridge(), "Native")
     web.loadUrl("file:///android_asset/index.html")
     setContentView(web)
@@ -38,21 +46,31 @@ class MainActivity : Activity() {
   private fun handleShare(i: Intent) {
     if (i.action != Intent.ACTION_SEND) return
     @Suppress("DEPRECATION") val u = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
-    web.postDelayed({ processPicked(u, "auto") }, 800)
+    web.postDelayed({ processPicked(u, "auto") }, 1200)
   }
   override fun onDestroy() { stopDiscovery(); super.onDestroy() }
+  @Deprecated("plain back handling keeps this free of AndroidX")
+  override fun onBackPressed() { web.evaluateJavascript("onBack()") { r -> if (r != "true") @Suppress("DEPRECATION") super.onBackPressed() } }
 
   private fun js(fn: String, vararg args: Any?) {
-    val a = args.joinToString(",") { JSONObject.wrap(it)?.let { w -> if (w is String) JSONObject.quote(w) else w.toString() } ?: "null" }
+    val a = args.joinToString(",") { v ->
+      when (v) { null -> "null"; is String -> JSONObject.quote(v); is JSONObject, is JSONArray -> v.toString(); else -> v.toString() }
+    }
     runOnUiThread { web.evaluateJavascript("$fn($a)", null) }
   }
-
   private fun stopDiscovery() {
     discovery?.let { try { nsd?.stopServiceDiscovery(it) } catch (_: Exception) {} }
     discovery = null; lock?.release(); lock = null
   }
+  private fun open(url: String, method: String, token: String, timeout: Int = 20000): HttpURLConnection {
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.requestMethod = method; c.connectTimeout = 6000; c.readTimeout = timeout
+    if (token.isNotEmpty()) c.setRequestProperty("X-Inky-Token", token)
+    return c
+  }
 
   inner class Bridge {
+    /** mDNS: the device advertises _inky._tcp while its Phone link page is open. -> onDevice(name, ip, port) */
     @JavascriptInterface fun discover() {
       runOnUiThread {
         stopDiscovery()
@@ -60,9 +78,9 @@ class MainActivity : Activity() {
         lock = wm.createMulticastLock("inky").apply { setReferenceCounted(false); acquire() }
         nsd = getSystemService(NSD_SERVICE) as NsdManager
         val l = object : NsdManager.DiscoveryListener {
-          override fun onDiscoveryStarted(t: String) { js("onStatus", "Searching for inky…") }
+          override fun onDiscoveryStarted(t: String) { js("onStatus", "Searching for inky on this network…") }
           override fun onDiscoveryStopped(t: String) {}
-          override fun onStartDiscoveryFailed(t: String, e: Int) { js("onStatus", "Discovery failed ($e). Enter the IP manually.") }
+          override fun onStartDiscoveryFailed(t: String, e: Int) { js("onStatus", "Search failed ($e). Type the address shown on the device.") }
           override fun onStopDiscoveryFailed(t: String, e: Int) {}
           override fun onServiceLost(s: NsdServiceInfo) {}
           @Suppress("DEPRECATION")
@@ -77,78 +95,103 @@ class MainActivity : Activity() {
         nsd?.discoverServices("_inky._tcp", NsdManager.PROTOCOL_DNS_SD, l)
       }
     }
-    /** generic HTTP; result -> onHttp(id, status, body) */
+    @JavascriptInterface fun stopDiscover() { runOnUiThread { stopDiscovery() } }
+
+    /** text HTTP. -> onHttp(id, status, body); status -1 on a network error */
     @JavascriptInterface fun http(id: Int, method: String, url: String, token: String, body: String) {
       thread {
         try {
-          val c = URL(url).openConnection() as HttpURLConnection
-          c.requestMethod = method; c.connectTimeout = 5000; c.readTimeout = 20000
-          if (token.isNotEmpty()) c.setRequestProperty("X-Inky-Token", token)
-          if (method == "POST" || method == "PUT") { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
+          val c = open(url, method, token)
+          if (method == "POST" || method == "PUT") { c.doOutput = true; val b = body.toByteArray(); c.setFixedLengthStreamingMode(b.size); c.outputStream.use { it.write(b) } }
           val code = c.responseCode
-          val txt = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: ""
-          js("onHttp", id, code, txt)
+          js("onHttp", id, code, (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
         } catch (e: Exception) { js("onHttp", id, -1, e.message ?: "network error") }
       }
     }
-    /** stream a local file to the device: PUT /api/file?path=dest ; result -> onUploaded(dest, status, body) */
-    @JavascriptInterface fun upload(localPath: String, base: String, dest: String, token: String) {
+    /** binary GET as base64 (screenshots). -> onHttp(id, status, base64) */
+    @JavascriptInterface fun httpB64(id: Int, url: String, token: String) {
       thread {
         try {
-          val f = File(localPath)
-          val c = URL("$base/api/file?path=" + java.net.URLEncoder.encode(dest, "UTF-8")).openConnection() as HttpURLConnection
-          c.requestMethod = "PUT"; c.doOutput = true; c.setFixedLengthStreamingMode(f.length()); c.setRequestProperty("X-Inky-Token", token)
-          c.connectTimeout = 5000; c.readTimeout = 60000
-          val buf = ByteArray(32 * 1024); var sent = 0L; var lastPct = -1
-          f.inputStream().use { i -> c.outputStream.use { o ->
-            while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); sent += n
-              val pct = (sent * 100 / maxOf(1, f.length())).toInt(); if (pct != lastPct) { lastPct = pct; js("onProgress", "Uploading ${f.name}: $pct%") } } } }
-          val code = c.responseCode
-          js("onUploaded", dest, code, (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
-          if (f.parentFile == cacheDir) f.delete()
-        } catch (e: Exception) { js("onUploaded", dest, -1, e.message ?: "error") }
+          val c = open(url, "GET", token); val code = c.responseCode
+          val bytes = (if (code < 400) c.inputStream else c.errorStream)?.readBytes() ?: ByteArray(0)
+          js("onHttp", id, code, Base64.encodeToString(bytes, Base64.NO_WRAP))
+        } catch (e: Exception) { js("onHttp", id, -1, e.message ?: "network error") }
       }
     }
-    /** kind: book | pdf-render | video | auto */
+    /** download a URL into the app cache (deck sync). -> onFetched(id, status, localPath) */
+    @JavascriptInterface fun fetch(id: Int, url: String) {
+      thread {
+        try {
+          val c = open(url, "GET", "", 60000); c.useCaches = false; val code = c.responseCode
+          if (code >= 400) { js("onFetched", id, code, ""); return@thread }
+          val f = File.createTempFile("dl", ".bin", cacheDir)
+          c.inputStream.use { i -> f.outputStream().use { i.copyTo(it) } }
+          js("onFetched", id, code, f.absolutePath)
+        } catch (e: Exception) { js("onFetched", id, -1, e.message ?: "network error") }
+      }
+    }
+    /** stream a local file to the device at dest (SD path under inky/). -> onProgress(id, pct), onUploaded(id, status, body) */
+    @JavascriptInterface fun upload(id: Int, localPath: String, base: String, dest: String, token: String, deleteAfter: Boolean) {
+      thread {
+        val f = File(localPath)
+        try {
+          val c = open("$base/api/file?path=" + URLEncoder.encode(dest, "UTF-8"), "PUT", token, 90000)
+          c.doOutput = true; c.setFixedLengthStreamingMode(f.length())
+          val buf = ByteArray(32 * 1024); var sent = 0L; var last = -1
+          f.inputStream().use { i -> c.outputStream.use { o ->
+            while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); sent += n
+              val pct = (sent * 100 / maxOf(1, f.length())).toInt(); if (pct / 5 != last) { last = pct / 5; js("onProgress", id, pct) } } } }
+          val code = c.responseCode
+          js("onUploaded", id, code, (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
+        } catch (e: Exception) { js("onUploaded", id, -1, e.message ?: "error") }
+        if (deleteAfter) f.delete()
+      }
+    }
+    @JavascriptInterface fun deleteLocal(path: String) { File(path).let { if (it.isDirectory) it.deleteRecursively() else it.delete() } }
+    /** kind: book (any file to books/), pdf (render to a page book), file (any file; JS chooses where) */
     @JavascriptInterface fun pick(kind: String) {
       pickKind = kind
       val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
-      if (kind == "video") i.type = "video/*"
-      if (kind == "pdf-render") i.type = "application/pdf"
+      if (kind == "pdf") i.type = "application/pdf"
       startActivityForResult(i, 42)
     }
+    @JavascriptInterface fun appVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
   }
 
-  @Deprecated("Activity result API needs AndroidX; plain callback keeps this dependency-free")
+  @Deprecated("Activity result API needs AndroidX; the plain callback keeps this dependency-free")
   override fun onActivityResult(req: Int, res: Int, data: Intent?) {
     super.onActivityResult(req, res, data)
     if (req == 42 && res == RESULT_OK) data?.data?.let { processPicked(it, pickKind) }
   }
-
   private fun displayName(u: Uri): String {
     contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) return it.getString(0) }
     return u.lastPathSegment ?: "file"
   }
 
-  /** convert if needed, then hand the file to JS which uploads via uploadFile() */
-  private fun processPicked(u: Uri, kind: String) {
+  /**
+   * A picked or shared file. PDFs become page books unless picked as a plain book; everything else is copied to
+   * the cache. -> onPicked(kind, name, files) where files = [{local, rel}] to upload, rel relative to the target folder.
+   */
+  private fun processPicked(u: Uri, kind0: String) {
     thread {
       try {
         val name = displayName(u)
         val ext = name.substringAfterLast('.', "").lowercase()
-        val k = if (kind == "auto") when {
-          ext == "pdf" -> "pdf-render"; ext in listOf("mp4", "mkv", "webm", "mov", "gif", "3gp") -> "video"; else -> "book" } else kind
-        val out: File; val dest: String
-        when (k) {
-          "pdf-render" -> { out = File(cacheDir, name.substringBeforeLast('.') + ".ink"); Converters.pdfToInk(this, u, out) { p -> js("onProgress", "Rendering PDF page $p") }; dest = "books/${out.name}" }
-          "video" -> { out = File(cacheDir, name.substringBeforeLast('.') + ".ivid"); Converters.videoToIvid(this, u, out) { p -> js("onProgress", "Converting frame $p") }; dest = "video/${out.name}" }
-          else -> { out = File(cacheDir, name); contentResolver.openInputStream(u)!!.use { i -> out.outputStream().use { i.copyTo(it) } }; dest = "books/$name" }
+        val kind = if (kind0 == "auto") (if (ext == "pdf") "pdf" else "book") else kind0
+        val files = JSONArray()
+        if (kind == "pdf") {
+          val base = name.substringBeforeLast('.').replace(Regex("[\\\\/:*?\"<>|]"), "_")
+          val dir = Converters.pdfToPages(this, u, base) { p, n -> js("onStatus", "Rendering PDF page $p of $n…") }
+          dir.listFiles()!!.sortedBy { if (it.name == "book.json") "zzzz" else it.name }
+            .forEach { files.put(JSONObject().put("local", it.absolutePath).put("rel", "${dir.name}/${it.name}")) }
+          js("onPicked", "pdf", dir.name, files)
+        } else {
+          val out = File(cacheDir, name)
+          contentResolver.openInputStream(u)!!.use { i -> out.outputStream().use { i.copyTo(it) } }
+          files.put(JSONObject().put("local", out.absolutePath).put("rel", name))
+          js("onPicked", kind, name, files)
         }
-        js("onFileReady", out.absolutePath, dest, out.length())
-      } catch (e: Exception) { js("onProgress", "Failed: ${e.message}") }
+      } catch (e: Exception) { js("onStatus", "Couldn't read that file: ${e.message}") }
     }
   }
-
-  init { instance = this }
-  companion object { var instance: MainActivity? = null }
 }

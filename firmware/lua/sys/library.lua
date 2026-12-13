@@ -1,20 +1,25 @@
--- library: long-form reading. Books live in books/ on the SD card (EPUB, TXT, HTML, FB2, PDF with text, .ink).
+-- library: long-form reading. Books live in books/ on the SD card: EPUB, TXT, HTML, FB2, Markdown, PDF with a text
+-- layer, and page-image books (<name>.pages/ folders the phone app renders from any PDF; read by pages.lua).
 local ui, app, decks = require("ui"), require("app"), require("decks")
 local M = {}
-local EXT = {epub = true, txt = true, html = true, htm = true, fb2 = true, pdf = true, ink = true, md = true}
+local EXT = {epub = true, txt = true, html = true, htm = true, fb2 = true, pdf = true, md = true, pages = true}
 
 function M.books()
   local out = {}
   for _, e in ipairs(fs.list("books")) do
     local ext = e.name:match("%.([%w]+)$")
-    if not e.dir and ext and EXT[ext:lower()] then
+    if ext and EXT[ext:lower()] and (e.dir == (ext:lower() == "pages")) then
       local st = decks.readJson("state/books/" .. e.name .. ".json") or {}
+      if not st.title and e.dir then st.title = (decks.readJson("books/" .. e.name .. "/book.json") or {}).title end
       out[#out + 1] = {path = "books/" .. e.name, name = e.name, title = st.title or e.name:gsub("%.[%w]+$", ""):gsub("[_-]", " "),
                        pct = st.pct, opened = st.opened or 0, size = e.size}
     end
   end
   table.sort(out, function(a, b) if a.opened ~= b.opened then return a.opened > b.opened end return a.title < b.title end)
   return out
+end
+function M.open(path)
+  if path:match("%.pages$") then app.push(require("pages").new(path)) else app.push(require("reader").new(path)) end
 end
 function M.recent(n)
   local all, out = M.books(), {}
@@ -48,7 +53,7 @@ function M.new()
   function s:event(e)
     if e.type == "tap" then
       local id, b = ui.hit(e.x, e.y)
-      if id == "open" then app.push(require("reader").new(b.path)) return true end
+      if id == "open" then M.open(b.path) return true end
     elseif e.type == "button" and (e.name == "next" or e.name == "prev") or e.type == "swipe" then
       local d = (e.name == "next" or e.name == "left") and 1 or -1
       self.page = self.page + d; app.redraw() return true

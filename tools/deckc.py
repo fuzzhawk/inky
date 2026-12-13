@@ -274,6 +274,12 @@ def build(path, out, check=False, log=print):
     if os.path.isdir(play):
         shutil.copytree(play, os.path.join(outdir, "play"))
     deck = strip_private(deck)
+    # build: a hash of everything in the deck, so the phone app can tell whether the device's copy is current
+    h = hashlib.sha1(json.dumps(deck, sort_keys=True, ensure_ascii=False).encode())
+    for root, _, files in sorted(os.walk(outdir)):
+        for fn in sorted(files):
+            h.update(fn.encode()); h.update(open(os.path.join(root, fn), "rb").read())
+    deck["build"] = h.hexdigest()[:12]
     with open(os.path.join(outdir, "deck.json"), "w", encoding="utf-8") as f:
         json.dump(deck, f, ensure_ascii=False, separators=(",", ":"))
     n = sum(len(s["cards"]) for s in deck["stacks"])
@@ -281,9 +287,32 @@ def build(path, out, check=False, log=print):
     return did, deck
 
 
+def write_index(out):
+    """index.json for the phone app's deck sync: every deck folder under out, with its files and sizes"""
+    decks = []
+    for did in sorted(os.listdir(out)):
+        d = os.path.join(out, did)
+        if not os.path.isfile(os.path.join(d, "deck.json")): continue
+        meta = json.load(open(os.path.join(d, "deck.json"), encoding="utf-8"))
+        files = []
+        for root, _, fns in sorted(os.walk(d)):
+            for fn in sorted(fns):
+                rel = os.path.relpath(os.path.join(root, fn), d).replace(os.sep, "/")
+                files.append({"path": rel, "size": os.path.getsize(os.path.join(root, fn))})
+        files.sort(key=lambda f: f["path"] == "deck.json")   # deck.json last: a half-synced deck never looks complete
+        cards = sum(len(s.get("cards", [])) for s in meta.get("stacks", []))
+        decks.append({"id": did, "title": meta.get("title", did), "subtitle": meta.get("subtitle", ""), "build": meta.get("build", ""),
+                      "week": meta.get("week", ""), "groups": len(meta.get("stacks", [])), "cards": cards,
+                      "bytes": sum(f["size"] for f in files), "files": files})
+    with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
+        json.dump({"format": 1, "decks": decks}, f, ensure_ascii=False, indent=1)
+    print(f"index: {len(decks)} decks -> {os.path.join(out, 'index.json')}")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("src", nargs="+"); ap.add_argument("--out", default="out/decks"); ap.add_argument("--check", action="store_true")
+    ap.add_argument("src", nargs="*"); ap.add_argument("--out", default="out/decks"); ap.add_argument("--check", action="store_true")
+    ap.add_argument("--index", action="store_true", help="also write OUT/index.json for the phone app's deck sync")
     a = ap.parse_args()
     bad = 0
     for s in a.src:
@@ -291,4 +320,5 @@ if __name__ == "__main__":
             build(s, a.out, a.check)
         except DeckError as e:
             print(f"error: {e}", file=sys.stderr); bad += 1
+    if a.index and not a.check: write_index(a.out)
     sys.exit(1 if bad else 0)
