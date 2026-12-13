@@ -137,14 +137,49 @@ async function getImage() {
   const r = await fetch("firmware/" + m.file); if (!r.ok) throw new Error("download failed: " + r.status);
   return { name: m.name, data: new Uint8Array(await r.arrayBuffer()) };
 }
+// Flash in 512 KB pieces. Each piece is checked against the chip's own MD5 after writing (esptool-js only verifies
+// when asked to), retried on a stall, and progress survives a reconnect: a failed flash resumes at the failed piece.
+const PIECE = 0x80000;
+let flashJob = null;   // { name, data, done }
+async function drainSerial() {
+  let quiet = 0; const t0 = Date.now();
+  while (quiet < 400 && Date.now() - t0 < 15000) {
+    const had = loader.transport.buffer.length; loader.transport.buffer = new Uint8Array(0);
+    await sleep(100); quiet = had || loader.transport.buffer.length ? 0 : quiet + 100;
+  }
+}
 $("bFlash").onclick = async () => {
   busy(true);
   try {
     const img = await getImage();
     if (flashBytes && img.data.length > flashBytes) throw new Error("image is larger than the flash");
-    if (!confirm(`Write ${img.name} (${fmtMB(img.data.length)}) to the device at 0x0?${$("eraseAll").checked ? "\nThe whole flash will be erased first." : ""}\n\nHave you saved a backup of the stock firmware?`)) { busy(false); return; }
-    await loader.writeFlash({ fileArray: [{ data: img.data, address: 0 }], flashMode: "keep", flashFreq: "keep", flashSize: "keep",
-      eraseAll: $("eraseAll").checked, compress: true, reportProgress: (_i, w, t) => phase(`Writing ${fmtMB(w)} / ${fmtMB(t)}`, w, t) });
+    const resume = flashJob && flashJob.name === img.name && flashJob.data.length === img.data.length && flashJob.done > 0;
+    if (!confirm(resume ? `Resume writing ${img.name} at ${fmtMB(flashJob.done)}?`
+        : `Write ${img.name} (${fmtMB(img.data.length)}) to the device at 0x0?${$("eraseAll").checked ? "\nThe whole flash will be erased first." : ""}\n\nHave you saved a backup of the stock firmware?`)) { busy(false); return; }
+    if (!resume) {
+      flashJob = { name: img.name, data: img.data, done: 0 };
+      if ($("eraseAll").checked) { phase("Erasing whole flash (can take ~30 s)…"); await loader.eraseFlash(); }
+    } else term.writeLine(`Resuming at ${fmtMB(flashJob.done)}`);
+    const total = flashJob.data.length, t0 = performance.now();
+    while (flashJob.done < total) {
+      const addr = flashJob.done, part = flashJob.data.subarray(addr, Math.min(total, addr + PIECE));
+      let ok = false, lastErr;
+      for (let attempt = 1; attempt <= 4 && !ok; attempt++) {
+        try {
+          await loader.writeFlash({ fileArray: [{ data: part, address: addr }], flashMode: "keep", flashFreq: "keep", flashSize: "keep",
+            eraseAll: false, compress: true, calculateMD5Hash: (b) => md5(b),
+            reportProgress: (_i, w, t) => phase(`Writing ${fmtMB(addr + part.length * w / t)} / ${fmtMB(total)}`, addr + part.length * w / t, total) });
+          ok = true;
+        } catch (e) {
+          lastErr = e; term.writeLine(`write 0x${addr.toString(16)}: ${e.message} (try ${attempt}/4)`);
+          await drainSerial();
+        }
+      }
+      if (!ok) throw new Error(`${lastErr.message.replace(/\.$/, "")}. The device will not boot until this finishes: click Disconnect, then Connect, then Flash again; it resumes at ${fmtMB(flashJob.done)}.`);
+      flashJob.done += part.length;
+    }
+    term.writeLine(`Wrote ${fmtMB(total)} in ${((performance.now() - t0) / 1000).toFixed(0)} s; every piece matched the chip's MD5.`);
+    flashJob = null;
     phase("Verified. Rebooting…", 1, 1);
     await loader.after("hard_reset");
     await cleanup(); term.writeLine("Done. Click “Open monitor” to see the firmware's output.");
