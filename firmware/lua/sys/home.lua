@@ -83,7 +83,7 @@ function M.new()
       local st = ui.style(dk.style)
       gfx.text(dk.mark or st.mark, 34, y + 6, {font = "symbols"})
       gfx.text(dk.title, 76, y, {font = st.heading, width = W - 150, lines = 1})
-      local sub = (dk.subtitle and (dk.subtitle .. " \u{00B7} ") or "") .. dk.groups .. " groups"
+      local sub = (dk.subtitle and (dk.subtitle .. " \u{00B7} ") or "") .. (dk.week and (dk.week .. " \u{00B7} ") or "") .. dk.groups .. " groups"
       if dk.unseen and dk.unseen > 0 then sub = sub .. " \u{00B7} " .. dk.unseen .. " unread" end
       gfx.text(sub, 76, y + 36, {font = "small", width = W - 150, lines = 1})
       if dk.unseen and dk.unseen > 0 then gfx.circle(W - 40, y + 24, 6, 0, true) end

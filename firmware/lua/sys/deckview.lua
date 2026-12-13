@@ -135,7 +135,8 @@ function M.new(info)
     ui.dots(#stk.cards, self.ci, ui.W // 2, ui.H - 38)
     if self.pages > 1 then gfx.text(self.pg .. "/" .. self.pages, ui.W - 34, ui.H - 48, {font = "small", align = "right", width = 0}) end
     if stk.source and self.ci == #stk.cards and self.pg == self.pages then
-      gfx.text(stk.source, 34, ui.H - 48, {font = "small", width = ui.W // 2 - 60, lines = 1})
+      local dots = #stk.cards > 14 and 40 or (#stk.cards - 1) * 8 + 8   -- half the width of the dot row
+      gfx.text(stk.source, 34, ui.H - 48, {font = "small", width = ui.W // 2 - 34 - dots - 14, lines = 1})
     end
   end
 

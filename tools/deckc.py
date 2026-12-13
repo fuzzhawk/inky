@@ -180,6 +180,11 @@ def parse(text, path):
         raise DeckError(f"{where}: no '# Deck title' line")
     if deck.get("style", "classic") not in STYLES:
         warnings.append(f"style '{deck.get('style')}' unknown; the device will use classic")
+    # text under a group heading, before its first card, becomes an opening text card
+    for st in deck["stacks"]:
+        intro = st.pop("intro", None)
+        if intro:
+            st["cards"].insert(0, {"type": "text", "body": intro, "_where": st.get("_where", "")})
     ids = set()
     for si, st in enumerate(deck["stacks"], 1):
         st.setdefault("id", re.sub(r"[^a-z0-9]+", "-", st["title"].lower()).strip("-")[:40] or f"g{si}")

@@ -10,7 +10,12 @@ function R.draw(card, ctx)
   if card.image then
     gfx.image(ctx.path(card.image), b.x + 20, y, {w = b.w - 40, h = ah, fit = card.fit or "contain"})
   else
-    art.draw(card.art or "sigil", b.x + (b.w - ah) // 2, y, ah, ah, {seed = card.seed or card.title or ctx.card.id, phase = card.phase})
+    local a = type(card.art) == "table" and card.art or {kind = card.art or "sigil"}
+    local o = {}
+    for k, v in pairs(a) do if k ~= "kind" then o[k] = v end end
+    o.seed = o.seed or card.seed or card.title or ctx.card.id
+    o.phase = o.phase or card.phase
+    art.draw(a.kind or "sigil", b.x + (b.w - ah) // 2, y, ah, ah, o)
   end
   y = y + ah + 26
   local _, th = gfx.text(card.title or "", b.x, y, {font = card.font or st.title, align = "center", width = b.w})

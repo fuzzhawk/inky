@@ -59,8 +59,9 @@ end
 local function balloon(b, r, font, inverse)
   if type(b) == "string" then b = {text = b} end
   local kind = b.kind or "speech"
-  local maxw = math.floor(r.w * (b.width or 0.62))
-  local tw, th = gfx.measure(b.text or "", {font = font, width = maxw - 24, align = "center"})
+  -- at least ~170 px wide (or the whole panel) so narrow panels don't wrap one word per line
+  local maxw = math.max(math.floor(r.w * (b.width or 0.62)), math.min(r.w - 12, 170))
+  local tw, th = gfx.measure(b.text or "", {font = font, width = maxw - 28, align = "center"})
   local w, h = math.min(maxw, tw + 28), th + 20
   local at = b.at or "tl"
   local x, y = anchor(at, r, w, h)
@@ -132,14 +133,21 @@ function R.draw(card, ctx)
           phase = a.phase, facing = a.facing, lantern = a.lantern, lightning = a.lightning, open = a.open})
       end
       if p.sfx then
-        gfx.text(p.sfx, r.x, r.y + r.h // 2 - 20, {font = p.sfx_font or "term_lg", align = "center", width = r.w, color = dark and 255 or 0})
+        -- a halo in the opposite colour keeps the sound readable over art and dithered backgrounds
+        local o = {font = p.sfx_font or "term_lg", align = "center", width = r.w, color = dark and 0 or 255}
+        local sy = r.y + r.h // 2 - 20
+        for _, d in ipairs({{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-2, -2}, {2, 2}, {-2, 2}, {2, -2}}) do
+          gfx.text(p.sfx, r.x + d[1], sy + d[2], o)
+        end
+        o.color = dark and 255 or 0
+        gfx.text(p.sfx, r.x, sy, o)
       end
       if p.caption then caption(p.caption, r, cap, p.caption_at) end
       local says = p.say
       if type(says) == "string" or (type(says) == "table" and says.text) then says = {says} end
       for _, s in ipairs(says or {}) do balloon(s, r, letter, dark) end
       gfx.clip()
-      gfx.rect(r.x, r.y, r.w, r.h, 0, p.border or 3)
+      if p.border ~= false then gfx.rect(r.x, r.y, r.w, r.h, 0, type(p.border) == "number" and p.border or 3) end
     end
   end
 end
