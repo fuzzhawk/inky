@@ -105,8 +105,12 @@ $("bBackup").onclick = async () => {
         } catch (e) {
           lastErr = e; term.writeLine(`0x${addr.toString(16)}: ${e.message} (try ${attempt}/6)`);
           // let any half-sent packet finish arriving, then throw it away so the next command starts clean
-          for (let k = 0; k < 3; k++) { await sleep(150); loader.transport.buffer = new Uint8Array(0); }
-          loader.transport.buffer = new Uint8Array(0);
+          // the stub keeps streaming the aborted read: drain until the line has been quiet for 400 ms
+          let quiet = 0; const t0d = Date.now();
+          while (quiet < 400 && Date.now() - t0d < 15000) {
+            const had = loader.transport.buffer.length; loader.transport.buffer = new Uint8Array(0);
+            await sleep(100); quiet = had || loader.transport.buffer.length ? 0 : quiet + 100;
+          }
         }
       }
       if (!ok) throw new Error(`${lastErr.message}. Click Disconnect, then Connect, then Back up again: it resumes at ${fmtMB(backup.done)}.`);

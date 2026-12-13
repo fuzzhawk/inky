@@ -147,6 +147,9 @@ int batteryPercent() {
   int p = (int)((v - 3.4f) / (4.15f - 3.4f) * 100); return p < 0 ? 0 : p > 100 ? 100 : p;
 }
 void deepSleep() {
+#if !BOARD_VERIFIED
+  log("deep sleep skipped: board.h not verified (BOARD_VERIFIED 0)"); return;
+#endif
   WiFi.mode(WIFI_OFF);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)BTN_POWER, 0);
   while (digitalRead(BTN_POWER) == LOW) delay(10);

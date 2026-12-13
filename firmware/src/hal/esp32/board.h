@@ -4,6 +4,10 @@
 //  Confirm on bring-up (see docs/BRINGUP.md): photograph the PCB, check the
 //  CrossPoint X4 Pro board definition if/when upstream lands it, and probe.
 // ============================================================================
+// Set to 1 only after bring-up confirms the power-button pin. Until then the firmware never enters deep sleep,
+// so a wrong wake pin can't leave the device asleep with no way to wake it.
+#define BOARD_VERIFIED 0
+
 // E-paper (assumed SSD1677-class controller, 800x480 panel, SPI)
 #define EPD_SCK    12
 #define EPD_MOSI   11
