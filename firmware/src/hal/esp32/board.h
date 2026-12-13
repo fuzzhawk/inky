@@ -22,14 +22,12 @@
 #define TP_INT     17
 #define TP_RST     16
 #define TP_ADDR  0x5D
-// Buttons: either direct GPIOs (active low) or a resistor ladder on an ADC pin (X4 style). -1 = unused
-#define BTN_POWER   0
-#define BTN_LADDER_PIN 1     // ADC pin for the side-button ladder, -1 if direct GPIOs
-#define BTN_UP_PIN   -1
-#define BTN_DOWN_PIN -1
-// ladder thresholds in mV (measure each button and fill in): up, down, left, right, ok, back
-static const int LADDER_MV[6] = {300, 800, 1300, 1800, 2300, 2800};
-#define LADDER_TOL 180
+// Buttons (CONFIRMED by the probe on 2026-12-13: separate GPIOs, active low, external pull-ups)
+#define BTN_POWER    3       // right side, upper  (confirmed)
+#define BTN_NEXT     7       // right side, lower  (confirmed)
+#define BTN_PREV    -1       // left side          (TODO: not found yet, likely a digital-only pin)
+#define BTN_HOME    -1       // front, below screen (TODO)
+#define BTN_ACTIVE_LOW 1
 // Front light: two LED strings on PWM
 #define FL_WARM_PIN 38
 #define FL_COOL_PIN 39

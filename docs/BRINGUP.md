@@ -11,3 +11,16 @@ All of `firmware/src/hal/esp32/board.h` is placeholders. Do these in order:
 7. **Front light.** Confirm the warm and cool pins, then check how low `light=1` goes. The cubic curve gives about 1/16384 duty at 1%.
 8. **Battery** divider ratio, and **deep sleep** wake on the power button.
 9. If ghosting is too strong while scrolling, fall back to snap scrolling: the feed's button paging already works that way.
+
+## Findings so far (probe report, 2026-12-13)
+
+| Item | Result |
+|---|---|
+| Chip | ESP32-S3 rev 0.2 (QFN56), 8 MB octal PSRAM, 16 MB flash (JEDEC 0x18400b), MAC ec:d6:1b:c3:66:f8 |
+| Stock backup | 16 MB, MD5 70658d75ac9c319e23aaa907b1ee9501 |
+| Power button | **GPIO 3**, active low, external pull-up |
+| Next page | **GPIO 7**, active low, external pull-up |
+| Previous page, Home | not seen yet (probe bug: digital-only pins were not configured as inputs; fixed) |
+| Pins idling high (3.1 V) | GPIO 1, 2, 5, 6 (pull-ups: I²C / SPI CS / interrupt candidates), 12 (3.05 V), 11 (2.8 V) |
+| Mid-level analog | GPIO 10 ≈ 1.00 V, 15 ≈ 1.19 V, 16 ≈ 0.84 V, 18 ≈ 1.02 V (battery divider candidates) |
+| Physical layout | top: microSD, Reset (EN); left: Previous; right: Power (upper), Next (lower); front: Home |

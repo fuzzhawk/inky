@@ -263,6 +263,7 @@ listeners.push((m) => {
   if (!W.cap) return;
   if (m.t === "edge" || m.t === "adc") { W.cap.events.push(m); W.cap.lastAt = Date.now(); renderCapture(); }
   if (m.t === "i2c") { W.report.i2c.push(m); renderCapture(); }
+  if (m.t === "log" && /I2C (scan over|pair)/.test(m.msg) && W.cap.kind === "i2c") { W.cap.progress = m.msg; renderCapture(); }
   if (m.t === "log" && /I2C scan done/.test(m.msg) && W.cap.kind === "i2c") finishStep();
   if (m.t === "log" && /touch the key now/.test(m.msg) && W.cap.kind === "touch") { W.cap.text = W.cap.touchNow; renderCapture(); }
   if (m.t === "touch" && W.cap.kind === "touch") { W.cap.events.push(m); renderCapture(); }
@@ -280,7 +281,7 @@ function wizStart() {
     W.steps.push({ id: "touchkey", kind: "touch", button: n, title: `Touch-key scan: ${n}`, text: `Capacitive check. <b>Keep your hands off ${esc(n)}</b> for a moment while the probe measures it untouched…`, touchNow: `<b>Now touch and keep a finger on ${esc(n)}</b> until this step finishes (about 4 s).` });
   W.steps.push({ id: "tap", title: "Tap the screen", text: "Tap the middle of the screen <b>3 times</b>, about a second apart.", quiet: 2500 });
   W.steps.push({ id: "drag", title: "Drag on the screen", text: "Drag one finger slowly from the top of the screen to the bottom.", quiet: 2500 });
-  W.steps.push({ id: "i2c", kind: "i2c", title: "I²C scan", text: "Scanning every pin pair for I²C chips (touch controller, battery gauge…). Takes up to a minute. Don't touch anything." });
+  W.steps.push({ id: "i2c", kind: "i2c", title: "I²C scan", text: "Scanning pin pairs that idle high (I²C has pull-ups) for chips: touch controller, battery gauge… Should take well under a minute. Don't touch anything." });
   W.report = { tool: "inky bring-up wizard", build: "__V__", date: new Date().toISOString(), info: lastInfo, snapshot: lastSnap, layout: W.names, steps: [], i2c: [] };
   W.i = 0; runStep();
 }
@@ -303,7 +304,7 @@ function renderCapture() {
   const c = W.cap; if (!c) return;
   const ev = c.events.slice(-8).map((e) => e.t === "touch" ? `touch pad GPIO ${e.pin}: base ${e.base}, range ${e.min}–${e.max}` : e.t === "edge" ? `GPIO ${e.pin} → ${e.v ? "high" : "low"}` : `ADC GPIO ${e.pin}: ${e.mv} mV`).join("<br>");
   wiz.innerHTML = `<div class="muted">Step ${W.i + 1} of ${W.steps.length}</div><h3 style="margin:4px 0 6px;font-size:20px">${esc(c.title)}</h3><p>${c.text}</p>
-    <div style="min-height:60px;background:#faf9f6;border:1px solid var(--line);border-radius:8px;padding:8px;font:13px ui-monospace,Menlo,monospace">${ev || (c.kind === "touch" ? "scanning touch pads…" : c.kind === "i2c" ? `found so far: ${W.report.i2c.length} pin pair(s)` : "waiting for a change…")}</div>
+    <div style="min-height:60px;background:#faf9f6;border:1px solid var(--line);border-radius:8px;padding:8px;font:13px ui-monospace,Menlo,monospace">${ev || (c.kind === "touch" ? "scanning touch pads…" : c.kind === "i2c" ? `${esc(c.progress || "starting…")}<br>found so far: ${W.report.i2c.length} pin pair(s)` : "waiting for a change…")}</div>
     <p>${c.quiet ? '<button class="primary" id="wNext">Done</button><button id="wRetry">Redo</button><button id="wSkip">Nothing changed, skip</button>' : c.kind ? '<button id="wSkip">Skip</button>' : ""}</p>`;
   $("wNext")?.addEventListener("click", () => finishStep());
   $("wRetry")?.addEventListener("click", () => { c.events = []; c.lastAt = 0; renderCapture(); });

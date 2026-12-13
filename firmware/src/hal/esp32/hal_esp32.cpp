@@ -98,14 +98,15 @@ static void touchPoll() {
 }
 // ---------------- buttons ----------------
 static Btn g_btn = Btn::None;
+static bool pressed(int pin) { return pin >= 0 && digitalRead(pin) == (BTN_ACTIVE_LOW ? LOW : HIGH); }
 static void buttonsPoll() {
   static uint32_t last = 0; if (millis() - last < 20) return; last = millis();
+  // X4 Pro: Prev -> Up, Next -> Down (page turns), Home -> Back (leave app), Power -> sleep
   Btn b = Btn::None;
-  if (digitalRead(BTN_POWER) == LOW) b = Btn::Power;
-#if BTN_LADDER_PIN >= 0
-  else { int mv = analogReadMilliVolts(BTN_LADDER_PIN); static const Btn map[6] = {Btn::Up, Btn::Down, Btn::Left, Btn::Right, Btn::Ok, Btn::Back};
-    for (int i = 0; i < 6; i++) if (abs(mv - LADDER_MV[i]) < LADDER_TOL) b = map[i]; }
-#endif
+  if (pressed(BTN_POWER)) b = Btn::Power;
+  else if (pressed(BTN_NEXT)) b = Btn::Down;
+  else if (pressed(BTN_PREV)) b = Btn::Up;
+  else if (pressed(BTN_HOME)) b = Btn::Back;
   if (b != g_btn) {
     RawInput r; r.t = millis();
     if (g_btn != Btn::None) { r.kind = RawInput::BtnUp; r.btn = g_btn; g_in.push_back(r); }
@@ -122,7 +123,7 @@ void init() {
   epdSpi.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS); epdSpi.beginTransaction(SPISettings(EPD_SPI_HZ, MSBFIRST, SPI_MODE0));
   pinMode(TP_RST, OUTPUT); digitalWrite(TP_RST, LOW); delay(5); digitalWrite(TP_RST, HIGH); delay(50);
   Wire.begin(TP_SDA, TP_SCL, 400000);
-  pinMode(BTN_POWER, INPUT_PULLUP);
+  for (int p : {BTN_POWER, BTN_NEXT, BTN_PREV, BTN_HOME}) if (p >= 0) pinMode(p, INPUT);   // external pull-ups on the board
   ledcAttach(FL_WARM_PIN, 20000, FL_PWM_BITS); ledcAttach(FL_COOL_PIN, 20000, FL_PWM_BITS);
 #if SD_USE_MMC
   if (!SD_MMC.begin("/sd")) log("SD_MMC mount failed");

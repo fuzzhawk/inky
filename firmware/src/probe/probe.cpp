@@ -12,6 +12,7 @@
 static bool reserved(int p) { return p == 19 || p == 20 || (p >= 26 && p <= 37) || p > 48 || (p > 21 && p < 26); }
 static int levels[49]; static int adcLast[21];
 static bool isAdc(int p) { return p >= 1 && p <= 20; }
+static bool isDigitalOnly(int p) { return !reserved(p) && !isAdc(p); }
 
 static void info() {
   esp_chip_info_t c; esp_chip_info(&c); uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -22,25 +23,28 @@ static void info() {
 }
 static void snapshot() {
   Serial.print("{\"t\":\"gpio\",\"v\":{"); bool first = true;
-  for (int p = 0; p <= 48; p++) { if (reserved(p)) continue; Serial.printf("%s\"%d\":%d", first ? "" : ",", p, levels[p]); first = false; }
+  for (int p = 0; p <= 48; p++) { if (!isDigitalOnly(p)) continue; Serial.printf("%s\"%d\":%d", first ? "" : ",", p, levels[p]); first = false; }
   Serial.print("},\"adc\":{"); first = true;
   for (int p = 1; p <= 20; p++) { if (reserved(p)) continue; Serial.printf("%s\"%d\":%d", first ? "" : ",", p, adcLast[p]); first = false; }
   Serial.println("}}");
 }
-static void i2cScan() {
-  // try every pair of free pins as SDA/SCL; report pairs where devices ACK
-  int pins[40], n = 0; for (int p = 0; p <= 48; p++) if (!reserved(p) && p != 0 && p != 45 && p != 46) pins[n++] = p;
+static bool idlesHigh(int p) { return isAdc(p) ? analogReadMilliVolts(p) > 2500 : digitalRead(p) == 1; }
+static void i2cScan(bool all) {
+  // I2C lines have pull-ups, so by default only pins that idle high are tried. Known button pins are skipped.
+  int pins[40], n = 0;
+  for (int p = 0; p <= 48; p++) if (!reserved(p) && p != 0 && p != 3 && p != 7 && p != 45 && p != 46 && (all || idlesHigh(p))) pins[n++] = p;
   Serial.printf("{\"t\":\"log\",\"msg\":\"I2C scan over %d pins (%d pairs)...\"}\n", n, n * (n - 1));
+  int done = 0;
   for (int a = 0; a < n; a++) for (int b = 0; b < n; b++) {
     if (a == b) continue;
+    if (++done % 50 == 0) Serial.printf("{\"t\":\"log\",\"msg\":\"I2C pair %d/%d\"}\n", done, n * (n - 1));
     Wire.end(); if (!Wire.begin(pins[a], pins[b], 100000)) continue; Wire.setTimeOut(5);
-    String found;
-    for (int addr = 8; addr < 120; addr++) { Wire.beginTransmission(addr); if (Wire.endTransmission() == 0) { if (found.length()) found += ","; found += addr; } }
-    // floating pins can ACK everything; ignore pairs where >20 addresses respond
-    int cnt = found.length() ? 1 : 0; for (char ch : found) cnt += ch == ',';
+    String found; int cnt = 0;
+    for (int addr = 8; addr < 120; addr++) { Wire.beginTransmission(addr); if (Wire.endTransmission() == 0) { if (cnt++) found += ","; found += addr; } if (addr == 20 && cnt > 10) break; }
     if (cnt && cnt < 20) Serial.printf("{\"t\":\"i2c\",\"sda\":%d,\"scl\":%d,\"addr\":[%s]}\n", pins[a], pins[b], found.c_str());
   }
-  Wire.end(); for (int i = 0; i < n; i++) pinMode(pins[i], INPUT);
+  Wire.end();
+  for (int i = 0; i < n; i++) { if (isDigitalOnly(pins[i])) pinMode(pins[i], INPUT); else analogReadMilliVolts(pins[i]); }
   Serial.println("{\"t\":\"log\",\"msg\":\"I2C scan done\"}");
 }
 static SPIClass* spi;
@@ -86,7 +90,7 @@ static void touchScan(uint32_t ms) {
   for (int p = 1; p <= 14; p++) {
     if (reserved(p)) continue;
     Serial.printf("{\"t\":\"touch\",\"pin\":%d,\"base\":%u,\"min\":%u,\"max\":%u}\n", p, base[p], lo[p], hi[p]);
-    pinMode(p, INPUT); adcLast[p] = analogReadMilliVolts(p); levels[p] = digitalRead(p);
+    adcLast[p] = analogReadMilliVolts(p);
   }
   Serial.println("{\"t\":\"log\",\"msg\":\"touch scan done\"}");
 }
@@ -95,17 +99,17 @@ static void handle(String l) {
   if (sp > 0) { cmd = l.substring(0, sp); String rest = l.substring(sp + 1); while (rest.length() && n < 8) { rest.trim(); int s = rest.indexOf(' '); a[n++] = (s < 0 ? rest : rest.substring(0, s)).toInt(); if (s < 0) break; rest = rest.substring(s + 1); } }
   if (cmd == "info") info();
   else if (cmd == "snap") snapshot();
-  else if (cmd == "i2c") i2cScan();
+  else if (cmd == "i2c") i2cScan(l.indexOf("all") > 0);
   else if (cmd == "touch") touchScan(n >= 1 && a[0] > 0 && a[0] < 20000 ? a[0] : 4000);
   else if (cmd == "pwm" && n >= 2 && !reserved(a[0])) { ledcDetach(a[0]); ledcAttach(a[0], 20000, 10); ledcWrite(a[0], a[1]); Serial.printf("{\"t\":\"log\",\"msg\":\"pwm pin %d duty %d/1023\"}\n", a[0], a[1]); }
   else if (cmd == "out" && n >= 2 && !reserved(a[0])) { pinMode(a[0], OUTPUT); digitalWrite(a[0], a[1]); Serial.printf("{\"t\":\"log\",\"msg\":\"pin %d = %d\"}\n", a[0], a[1]); }
-  else if (cmd == "in" && n >= 1 && !reserved(a[0])) { ledcDetach(a[0]); pinMode(a[0], INPUT); Serial.printf("{\"t\":\"log\",\"msg\":\"pin %d input\"}\n", a[0]); }
+  else if (cmd == "in" && n >= 1 && !reserved(a[0])) { ledcDetach(a[0]); if (isDigitalOnly(a[0])) pinMode(a[0], INPUT); else analogReadMilliVolts(a[0]); Serial.printf("{\"t\":\"log\",\"msg\":\"pin %d input\"}\n", a[0]); }
   else if (cmd == "epd" && n >= 6) { bool bad = false; for (int i = 0; i < 6; i++) bad |= reserved(a[i]); if (bad) Serial.println("{\"t\":\"log\",\"msg\":\"reserved pin in epd test\"}"); else epdTest(a[0], a[1], a[2], a[3], a[4], a[5], n > 6 ? a[6] : 0); }
   else Serial.println("{\"t\":\"log\",\"msg\":\"commands: info | snap | i2c | touch MS | pwm PIN DUTY | out PIN 0/1 | in PIN | epd SCK MOSI CS DC RST BUSY [black]\"}");
 }
 void setup() {
   Serial.begin(115200); uint32_t t = millis(); while (!Serial && millis() - t < 3000) delay(10);
-  for (int p = 0; p <= 48; p++) if (!reserved(p)) { levels[p] = digitalRead(p); }
+  for (int p = 0; p <= 48; p++) if (isDigitalOnly(p)) { pinMode(p, INPUT); levels[p] = digitalRead(p); }
   analogReadResolution(12);
   for (int p = 1; p <= 20; p++) if (!reserved(p)) adcLast[p] = analogReadMilliVolts(p);
   info(); snapshot();
@@ -114,7 +118,7 @@ void loop() {
   static String line; static uint32_t lastInfo = 0, lastAdc = 0;
   while (Serial.available()) { char c = Serial.read(); if (c == '\n') { handle(line); line = ""; } else if (line.length() < 120) line += c; }
   for (int p = 0; p <= 48; p++) {
-    if (reserved(p)) continue;
+    if (!isDigitalOnly(p)) continue;
     int v = digitalRead(p);
     if (v != levels[p]) { levels[p] = v; Serial.printf("{\"t\":\"edge\",\"pin\":%d,\"v\":%d,\"ms\":%lu}\n", p, v, millis()); }
   }
