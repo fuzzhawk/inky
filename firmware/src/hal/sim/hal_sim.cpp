@@ -1,3 +1,4 @@
+#include <chrono>
 // Desktop simulator HAL: virtual clock, scripted input, PNG screenshots of what the panel would show.
 #ifdef INKY_SIM
 #include "../hal.h"
@@ -21,6 +22,7 @@ SimStats g_simStats;
 namespace hal {
 void init() { memset(g_shown, 255, sizeof g_shown); }
 uint32_t millis() { return g_now; }
+uint32_t cpuMs() { return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void delayMs(uint32_t ms) { g_now += ms; }
 void* bigAlloc(size_t n) { return calloc(1, n ? n : 1); }
 void* bigRealloc(void* p, size_t n) { return realloc(p, n); }
@@ -46,7 +48,7 @@ bool pollInput(RawInput& ev) {
 void frontlight(int, int) {}
 int batteryPercent() { return 87; }
 bool charging() { return false; }
-void deepSleep() { fprintf(stderr, "[sim] deep sleep (returns immediately in the simulator)\n"); }
+void deepSleep() { simScreenshot("sleep-screen.png"); fprintf(stderr, "[sim] deep sleep: panel saved as sleep-screen.png (returns immediately in the simulator)\n"); }
 void restart() { fprintf(stderr, "[sim] restart requested: exiting\n"); exit(3); }
 ResetKind resetKind() { return getenv("INKY_SIM_CRASHED") ? ResetKind::Crash : ResetKind::PowerOn; }
 const char* resetReason() { return getenv("INKY_SIM_CRASHED") ? "panic (simulated)" : "power on"; }

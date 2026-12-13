@@ -35,8 +35,8 @@ void* alloc(void* ud, void* ptr, size_t osize, size_t nsize) {
 void hook(lua_State* L, lua_Debug*) {
   hal::feedWatchdog();
   if (!g_inStep) return;
-  uint32_t el = hal::millis() - g_stepStart - g_native;
-  if (el > g_budget) { g_budget = 1u << 30; luaL_error(L, "watchdog: script ran %u ms without returning (limit %u ms). Split long work over several steps or call sys.budget(ms).", el, DEFAULT_BUDGET); }
+  uint32_t tot = hal::cpuMs() - g_stepStart, el = tot > g_native ? tot - g_native : 0;
+  if (el > g_budget) { g_budget = 1u << 30; luaL_error(L, "watchdog: script ran %d ms without returning (limit %d ms). Split long work over several steps or call sys.budget(ms).", (int)el, (int)DEFAULT_BUDGET); }
 }
 int traceback(lua_State* L) {
   const char* m = lua_tostring(L, 1);
@@ -64,7 +64,7 @@ void recordError(const std::string& where, const std::string& err) {
 // run function at top with nargs, protected; returns ok
 bool pcallTop(int nargs, int nres, const char* where) {
   int base = lua_gettop(g_L) - nargs; lua_pushcfunction(g_L, traceback); lua_insert(g_L, base);
-  bool outer = !g_inStep; if (outer) { g_inStep = true; g_stepStart = hal::millis(); g_native = 0; g_budget = DEFAULT_BUDGET; }
+  bool outer = !g_inStep; if (outer) { g_inStep = true; g_stepStart = hal::cpuMs(); g_native = 0; g_budget = DEFAULT_BUDGET; }
   int r = lua_pcall(g_L, nargs, nres, base);
   if (outer) g_inStep = false;
   lua_remove(g_L, base);

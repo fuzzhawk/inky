@@ -155,7 +155,7 @@ int g_font(lua_State* L) {   // gfx.font(name) -> lineHeight, ascent, descent (n
 // gfx.image(path, x, y [, {w=, h=, fit="contain"|"cover"|"stretch", invert=, key=, align=}]) -> w, h drawn
 int g_image(lua_State* L) {
   std::string path = pathArg(L, 1); int x = I(L, 2), y = I(L, 3); std::string err;
-  uint32_t t0 = hal::millis(); auto im = images::load(path, &err); vm::nativeTime(hal::millis() - t0);
+  uint32_t t0 = hal::cpuMs(); auto im = images::load(path, &err); vm::nativeTime(hal::cpuMs() - t0);
   if (!im) return luaL_error(L, "%s", err.c_str());
   int bw = optField(L, 4, "w", 0), bh = optField(L, 4, "h", 0);
   std::string fit = optStr(L, 4, "fit", "contain");
@@ -222,20 +222,20 @@ int s_stats(lua_State* L) {
   const char* n[] = {"full", "partial", "fast", "gray"};
   for (int i = 0; i < 4; i++) { lua_pushinteger(L, rt::pushes((Refresh)i)); lua_setfield(L, -2, n[i]); }
   lua_pushinteger(L, g_sinceFull); lua_setfield(L, -2, "since_full");
-  lua_pushboolean(L, hal::grayCapable() && settings::getInt("gray", 1) != 0); lua_setfield(L, -2, "gray");
+  lua_pushboolean(L, hal::grayCapable() && settings::getInt("gray", 1) != 0); lua_setfield(L, -2, "gray_ok");
   return 1;
 }
 
 // ---------------------------------------------------------------- fs
 int f_read(lua_State* L) {
   std::string p = pathArg(L, 1), d;
-  uint32_t t0 = hal::millis(); bool ok = vfs::read(p, d, (size_t)luaL_optinteger(L, 2, 4 << 20)); vm::nativeTime(hal::millis() - t0);
+  uint32_t t0 = hal::cpuMs(); bool ok = vfs::read(p, d, (size_t)luaL_optinteger(L, 2, 4 << 20)); vm::nativeTime(hal::cpuMs() - t0);
   if (!ok) { lua_pushnil(L); lua_pushfstring(L, "cannot read %s", p.c_str()); return 2; }
   lua_pushlstring(L, d.data(), d.size()); return 1;
 }
 int f_write(lua_State* L) {
   std::string p = pathArg(L, 1); size_t n; const char* d = luaL_checklstring(L, 2, &n);
-  uint32_t t0 = hal::millis(); bool ok = vfs::write(p, std::string(d, n)); vm::nativeTime(hal::millis() - t0);
+  uint32_t t0 = hal::cpuMs(); bool ok = vfs::write(p, std::string(d, n)); vm::nativeTime(hal::cpuMs() - t0);
   if (!ok) logx::write(logx::Warn, tagOf(L).c_str(), "could not write %s", p.c_str());
   lua_pushboolean(L, ok); return 1;
 }
@@ -477,14 +477,14 @@ int n_status(lua_State* L) {
 }
 int n_serve(lua_State* L) {
   bool on = lua_isnoneornil(L, 1) ? true : lua_toboolean(L, 1);
-  uint32_t t0 = hal::millis(); bool ok = true;
+  uint32_t t0 = hal::cpuMs(); bool ok = true;
   if (on) ok = rt::serverStart(); else rt::serverStop();
-  vm::nativeTime(hal::millis() - t0); lua_pushboolean(L, ok); return 1;
+  vm::nativeTime(hal::cpuMs() - t0); lua_pushboolean(L, ok); return 1;
 }
 int n_wifi(lua_State* L) { settings::set("wifi_ssid", luaL_checkstring(L, 1)); settings::set("wifi_pass", luaL_optstring(L, 2, "")); return 0; }
 int n_get(lua_State* L) {   // net.get(url [, maxBytes]) -> body, status  (blocking; the device must be online)
   std::string url = luaL_checkstring(L, 1), out; size_t mx = (size_t)luaL_optinteger(L, 2, 512 * 1024);
-  uint32_t t0 = hal::millis(); int st = hal::httpGet(url, out, mx); vm::nativeTime(hal::millis() - t0);
+  uint32_t t0 = hal::cpuMs(); int st = hal::httpGet(url, out, mx); vm::nativeTime(hal::cpuMs() - t0);
   if (st <= 0) { lua_pushnil(L); lua_pushinteger(L, st); return 2; }
   lua_pushlstring(L, out.data(), out.size()); lua_pushinteger(L, st); return 2;
 }
@@ -496,7 +496,7 @@ int b_gc(lua_State* L) { BookUd* u = (BookUd*)luaL_checkudata(L, 1, BOOK_MT); de
 int b_open(lua_State* L) {
   std::string p = pathArg(L, 1);
   if (!vfs::onSd(p)) { lua_pushnil(L); lua_pushfstring(L, "book not on the SD card: %s", p.c_str()); return 2; }
-  uint32_t t0 = hal::millis(); auto b = openBook(vfs::abs(p)); vm::nativeTime(hal::millis() - t0);
+  uint32_t t0 = hal::cpuMs(); auto b = openBook(vfs::abs(p)); vm::nativeTime(hal::cpuMs() - t0);
   if (!b || !b->error.empty()) { lua_pushnil(L); lua_pushstring(L, b ? b->error.c_str() : "cannot open"); return 2; }
   BookUd* u = (BookUd*)lua_newuserdatauv(L, sizeof(BookUd), 0); u->b = b.release(); luaL_setmetatable(L, BOOK_MT);
   return 1;
@@ -510,7 +510,7 @@ int b_chapters(lua_State* L) {
 int b_chapter(lua_State* L) {   // book:chapter(i) -> { {kind="p"|"h"|"rule", text=}, ... }
   BookSource* b = checkBook(L); int i = (int)luaL_checkinteger(L, 2);
   if (i < 1 || i > b->chapters()) return luaL_error(L, "chapter %d out of range (1..%d)", i, b->chapters());
-  std::vector<Block> blocks; uint32_t t0 = hal::millis(); b->load(i - 1, blocks); vm::nativeTime(hal::millis() - t0);
+  std::vector<Block> blocks; uint32_t t0 = hal::cpuMs(); b->load(i - 1, blocks); vm::nativeTime(hal::cpuMs() - t0);
   lua_createtable(L, (int)blocks.size(), 0);
   for (size_t k = 0; k < blocks.size(); k++) {
     lua_createtable(L, 0, 2);

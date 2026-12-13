@@ -28,4 +28,5 @@ bool apMode();
 bool onMain(const std::function<void()>& fn, uint32_t timeoutMs = 15000);
 void inject(const std::string& type, int x, int y, const std::string& name);   // synthetic input (tests, console)
 uint32_t idleMs();
+void poke();                         // run a script step now (after console code)
 }

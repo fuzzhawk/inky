@@ -290,6 +290,7 @@ void init() {
   LOGI("boot", "PSRAM %u KB free, heap %u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 }
 uint32_t millis() { return ::millis(); }
+uint32_t cpuMs() { return ::millis(); }
 void delayMs(uint32_t ms) { ::delay(ms); }
 void* bigAlloc(size_t n) { void* p = heap_caps_calloc(1, n ? n : 1, MALLOC_CAP_SPIRAM); return p ? p : calloc(1, n ? n : 1); }
 void* bigRealloc(void* p, size_t n) { void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); return q ? q : realloc(p, n); }

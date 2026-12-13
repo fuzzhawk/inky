@@ -750,7 +750,9 @@
 ** space (and to reserve some numbers for pseudo-indices).
 ** (It must fit into max(size_t)/32 and max(int)/2.)
 */
-#if LUAI_IS32INT
+#if defined(LUAI_MAXSTACK)
+/* inky: set by the build (keeps deep recursion a 'stack overflow' error well inside the memory cap) */
+#elif LUAI_IS32INT
 #define LUAI_MAXSTACK		1000000
 #else
 #define LUAI_MAXSTACK		15000

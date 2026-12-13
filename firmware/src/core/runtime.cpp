@@ -26,6 +26,7 @@ void runJobs() {
   for (;;) {
     Job* j; { std::lock_guard<std::mutex> l(g_jobMu); if (g_jobs.empty()) return; j = g_jobs.front(); g_jobs.pop_front(); }
     j->fn(); { std::lock_guard<std::mutex> l(g_jobMu); j->done = true; } g_jobCv.notify_all();
+    g_wakeSet = true; g_wakeAt = hal::millis();   // a job (console eval, reload) may have scheduled work: give the scripts a step
   }
 }
 
@@ -155,15 +156,16 @@ void health() {
 Canvas& screen() { return *g_screen; }
 uint32_t lastPushMs() { return g_lastPush; }
 uint32_t pushes(Refresh m) { return g_pushes[(int)m]; }
+void poke() { g_wakeSet = true; g_wakeAt = hal::millis(); }
 uint32_t idleMs() { return hal::millis() - g_lastInput; }
 void show(Refresh m) {
   if (m == Refresh::Gray && (!hal::grayCapable() || settings::getInt("gray", 1) == 0)) m = Refresh::Partial;
   if (g_afterGray && m != Refresh::Gray) m = Refresh::Full;
-  uint32_t t = hal::millis();
+  uint32_t t = hal::millis(), c0 = hal::cpuMs();
   logx::crumb(m == Refresh::Gray ? "display: gray refresh" : "display: refresh");
   hal::displayPush(g_screen->data(), m);
   g_lastPush = hal::millis() - t; g_pushes[(int)m]++; g_afterGray = m == Refresh::Gray;
-  vm::nativeTime(g_lastPush);
+  vm::nativeTime(hal::cpuMs() - c0);
 }
 void requestReload() { g_reload = true; }
 void requestSleep() { g_sleep = true; }

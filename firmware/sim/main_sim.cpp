@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
     else if (cmd == "shot") { std::string f; ss >> f; run(30); simScreenshot(f.c_str()); printf("shot %s (t=%u ms)\n", f.c_str(), simNow()); }
     else if (cmd == "stats") printf("pushes full=%d partial=%d fast=%d gray=%d  t=%u ms  lua %zu KB (peak %zu)\n", g_simStats.pushes[0], g_simStats.pushes[1],
                                     g_simStats.pushes[2], g_simStats.pushes[3], simNow(), vm::memUsed() / 1024, vm::memPeak() / 1024);
-    else if (cmd == "eval") { std::string code; std::getline(ss, code); printf("> %s\n%s", code.c_str(), vm::eval(code).c_str()); run(50); }
+    else if (cmd == "eval") { std::string code; std::getline(ss, code); printf("> %s\n%s", code.c_str(), vm::eval(code).c_str()); rt::poke(); run(50); }
     else if (cmd == "reload") { rt::requestReload(); run(200); }
     else if (cmd == "log") { int lv = 0; ss >> lv; printf("%s", logx::text(logMark, lv, 1000).c_str()); logMark = logx::lastSeq(); }
     else if (cmd == "expect-no-errors") {

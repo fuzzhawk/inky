@@ -37,6 +37,7 @@ struct Persist {
 namespace hal {
   void init();
   uint32_t millis();
+  uint32_t cpuMs();      // real elapsed time for the script watchdog (the simulator's millis() is virtual)
   void delayMs(uint32_t ms);
   void* bigAlloc(size_t n);          // zeroed, PSRAM when available
   void* bigRealloc(void* p, size_t n);

@@ -50,6 +50,7 @@ function app.replace(scr)
   if old and old.leave then guard(old, "leave", old.leave, old) end
   app.push(scr)
 end
+function app.schedule(scr, ms) app.ticks[scr or top()] = sys.millis() + (ms or 0) end
 function app.toast(msg, ms)
   app.toastMsg = msg; app.toastUntil = sys.millis() + (ms or 4000); app.redraw("partial")
 end

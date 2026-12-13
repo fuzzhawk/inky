@@ -44,15 +44,43 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: inky-firmware, path: dist/*.bin }
 
+  # gen 1 (native C++ apps, last good build f4a418a), kept flashable as a fallback
+  firmware-gen1:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: f4a418a0401d962f8281ad133be7d8a051f055a1 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-gen1-${{ hashFiles('firmware/platformio.ini') }}
+      - run: pip install platformio esptool
+      - working-directory: firmware
+        run: INKY_BUILD=gen1-f4a418a pio run -e x4pro
+      - run: mkdir -p dist && tools/merge_bins.sh x4pro dist/inky-gen1-x4pro-16mb.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: inky-firmware-gen1, path: dist/*.bin }
+
   simulator:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg zlib1g-dev
+      - run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
       - run: pip install pillow
-      - run: firmware/sim/smoke.sh "$PWD/sim-out"
+      - name: Deck sources parse (no network needed)
+        run: for f in decks/*/*.deck.md; do python3 tools/deckc.py "$f" --check; done
+      - name: Simulator tour (every test-deck card, fault injection, shell screens)
+        run: firmware/sim/smoke.sh "$PWD/sim-out"
       - uses: actions/upload-artifact@v4
-        with: { name: simulator-screenshots, path: sim-out/*.png }
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: |
+            sim-out/*.png
+            sim-out/*.log
+            sim-out/tour.txt
 
   android:
     runs-on: ubuntu-latest
@@ -68,12 +96,14 @@ jobs:
         with: { name: inky-companion-apk, path: android/app/build/outputs/apk/debug/*.apk }
 
   flasher-site:
-    needs: [firmware, android]
+    needs: [firmware, firmware-gen1, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: inky-firmware, path: site/firmware }
+      - uses: actions/download-artifact@v4
+        with: { name: inky-firmware-gen1, path: site/firmware }
       - uses: actions/download-artifact@v4
         with: { name: inky-companion-apk, path: site/android }
       - name: Assemble site
@@ -88,7 +118,8 @@ jobs:
           [
             {"id":"inky16","name":"inky firmware (16 MB flash)","file":"inky-x4pro-16mb.bin","flashSize":"16MB","firmware":true,"version":"$v"},
             {"id":"inky8","name":"inky firmware (8 MB flash)","file":"inky-x4pro-8mb.bin","flashSize":"8MB","firmware":true,"version":"$v"},
-            {"id":"probe","name":"probe: hardware discovery","file":"inky-probe.bin","flashSize":"4MB","version":"$v"}
+            {"id":"probe","name":"probe: hardware discovery","file":"inky-probe.bin","flashSize":"4MB","version":"$v"},
+            {"id":"gen1","name":"inky gen 1 (fallback, 16 MB)","file":"inky-gen1-x4pro-16mb.bin","flashSize":"16MB","version":"f4a418a"}
           ]
           JSON
           find site -type f | sort

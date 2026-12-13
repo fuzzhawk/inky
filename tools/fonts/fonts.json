@@ -10,7 +10,7 @@
   "body_i":        {"ttf": "EBGaramond-Italic.ttf", "px": 23},
   "body_b":        {"ttf": "EBGaramond-Bold.ttf", "px": 23},
   "body_lg":       {"ttf": "EBGaramond-Regular.ttf", "px": 28},
-  "garamond_title":{"ttf": "EBGaramond-Bold.ttf", "px": 38},
+  "garamond_title": {"ttf": "EBGaramond-Bold.ttf", "px": 38},
   "fell":          {"ttf": "FellEnglish-Regular.ttf", "px": 24},
   "fell_i":        {"ttf": "FellEnglish-Italic.ttf", "px": 24},
   "fell_sc":       {"ttf": "FellEnglishSC.ttf", "px": 28},
@@ -22,5 +22,6 @@
   "term":          {"ttf": "VT323.ttf", "px": 24, "threshold": 90},
   "term_lg":       {"ttf": "VT323.ttf", "px": 40, "threshold": 90},
   "cinzel":        {"ttf": "Cinzel-Regular.ttf", "px": 24},
-  "cinzel_title":  {"ttf": "Cinzel-Bold.ttf", "px": 40}
+  "cinzel_title":  {"ttf": "Cinzel-Bold.ttf", "px": 40},
+  "symbols_sm":    {"ttf": "DejaVuSans.ttf", "px": 20, "charset": "symbols"}
 }

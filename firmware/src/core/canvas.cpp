@@ -143,16 +143,27 @@ void Canvas::drawPacked(const uint8_t* bits, int bpp, int w, int h, int dx, int 
   if (dw <= 0) dw = w; if (dh <= 0) dh = h;
   int stride = bpp == 8 ? w : bpp == 2 ? (w + 3) / 4 : (w + 7) / 8;
   static const uint8_t L2[4] = {0, 85, 170, 255};
+  auto px = [&](int fx, int fy) -> int {
+    const uint8_t* row = bits + (size_t)fy * stride;
+    if (bpp == 1) return (row[fx >> 3] & (0x80 >> (fx & 7))) ? 0 : 255;
+    if (bpp == 2) return L2[(row[fx >> 2] >> (6 - 2 * (fx & 3))) & 3];
+    return row[fx];
+  };
+  // shrinking: average the source box under each target pixel (a dithered picture shrunk by picking
+  // pixels turns to noise; averaged it becomes gray, which the panel dither then renders cleanly)
+  bool shrink = dw < w || dh < h;
   for (int j = std::max(0, cy0_ - dy); j < dh && dy + j < cy1_; j++) {
-    int fy = (int)((int64_t)j * h / dh); const uint8_t* row = bits + (size_t)fy * stride;
+    int fy0 = (int)((int64_t)j * h / dh), fy1 = std::max(fy0 + 1, (int)((int64_t)(j + 1) * h / dh));
     for (int i = std::max(0, cx0_ - dx); i < dw && dx + i < cx1_; i++) {
-      int fx = (int)((int64_t)i * w / dw); uint8_t v;
-      if (bpp == 1) v = (row[fx >> 3] & (0x80 >> (fx & 7))) ? 0 : 255;
-      else if (bpp == 2) v = L2[(row[fx >> 2] >> (6 - 2 * (fx & 3))) & 3];
-      else v = row[fx];
+      int fx0 = (int)((int64_t)i * w / dw); int v;
+      if (shrink) {
+        int fx1 = std::max(fx0 + 1, (int)((int64_t)(i + 1) * w / dw)), sum = 0, n = 0;
+        for (int yy = fy0; yy < fy1 && yy < h; yy++) for (int xx = fx0; xx < fx1 && xx < w; xx++) { sum += px(xx, yy); n++; }
+        v = n ? sum / n : 255;
+      } else v = px(fx0, fy0);
       if (inv) v = 255 - v;
       if (key >= 0 && v == key) continue;
-      buf_[(dy + j) * w_ + dx + i] = v;
+      buf_[(dy + j) * w_ + dx + i] = (uint8_t)v;
     }
   }
 }
@@ -171,8 +182,16 @@ void utf8Append(std::string& s, uint32_t cp) {
   else if (cp < 0x10000) { s += (char)(0xE0 | cp >> 12); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
   else { s += (char)(0xF0 | cp >> 18); s += (char)(0x80 | ((cp >> 12) & 0x3F)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
 }
-static const Glyph* glyphFor(const Font& f, uint32_t cp) {
+// a glyph the font lacks comes from the symbols font (astrology, I Ching, chess, dingbats...), else a substitute
+static const Glyph* glyphFor(const Font& f, uint32_t cp, const Font** owner = nullptr) {
+  if (owner) *owner = &f;
   const Glyph* g = f.find(cp); if (g) return g;
+  if (cp >= 0x2000) {
+    static const Font *sym = nullptr, *symSm = nullptr; static bool tried = false;
+    if (!tried) { tried = true; sym = fonts::get("symbols"); symSm = fonts::get("symbols_sm"); }
+    if (f.lineH < 30 && symSm && symSm != &f) { g = symSm->find(cp); if (g) { if (owner) *owner = symSm; return g; } }
+    if (sym && sym != &f) { g = sym->find(cp); if (g) { if (owner) *owner = sym; return g; } }
+  }
   if (cp == 0x2018 || cp == 0x2019) return f.find('\''); if (cp == 0x201C || cp == 0x201D) return f.find('"');
   if (cp == 0x2013 || cp == 0x2014) return f.find('-'); if (cp == 0xA0) return f.find(' ');
   return f.find('?');
@@ -180,9 +199,9 @@ static const Glyph* glyphFor(const Font& f, uint32_t cp) {
 int Canvas::glyphs(const char* s, int x, int base, const Font& f, uint8_t c, int len) {
   const char* p = s; const char* end = len < 0 ? nullptr : s + len; int x0 = x;
   while (*p && (!end || p < end)) {
-    uint32_t cp = utf8Next(p); const Glyph* g = glyphFor(f, cp); if (!g) continue;
+    uint32_t cp = utf8Next(p); const Font* of; const Glyph* g = glyphFor(f, cp, &of); if (!g) continue;
     if (g->w && g->h) {
-      const uint8_t* b = f.bits + g->off; int rb = (g->w + 7) / 8; int gx = x + g->dx, gy = base + g->dy;
+      const uint8_t* b = of->bits + g->off; int rb = (g->w + 7) / 8; int gx = x + g->dx, gy = base + g->dy;
       for (int j = 0; j < g->h; j++) { int yy = gy + j; if (yy < cy0_ || yy >= cy1_) continue;
         for (int i = 0; i < g->w; i++) if (b[j * rb + (i >> 3)] & (0x80 >> (i & 7))) pixel(gx + i, yy, c); }
     }

@@ -14,7 +14,7 @@ add_custom_command(OUTPUT ${FACTORY_H}
 file(GLOB LUA_SRC ../lib/lua/src/*.c)
 add_library(lua STATIC ${LUA_SRC})
 target_include_directories(lua PUBLIC ../lib/lua/src)
-target_compile_definitions(lua PRIVATE LUA_USE_POSIX)
+target_compile_definitions(lua PUBLIC LUA_USE_POSIX LUAI_MAXCCALLS=150 LUAI_MAXSTACK=40000)
 file(GLOB SRC ../src/core/*.cpp ../src/hal/sim/*.cpp)
 add_executable(inky_sim main_sim.cpp ${SRC} ${FACTORY_H})
 target_include_directories(inky_sim PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
