@@ -9,6 +9,12 @@ const OTHER_ADDR = { 0x34: "AXP PMIC", 0x36: "fuel gauge (MAX17048)", 0x55: "BQ2
 let port = null, transport = null, loader = null, flashBytes = 0, chipText = "";
 let manifest = [];
 
+if ("serial" in navigator) navigator.serial.addEventListener("disconnect", (e) => {
+  if (e.target === port || e.target === monPort) {
+    term.writeLine("!! The device dropped off USB. It rebooted, went to sleep, or the cable/port lost power or data. Wake it (or use download mode) and Connect again; a backup resumes where it stopped.");
+    phase("Device disconnected");
+  }
+});
 if (!("serial" in navigator)) { $("unsupported").classList.remove("hide"); $("bConnect").disabled = true; $("bMon").disabled = true; }
 
 const logEl = $("log");
@@ -32,9 +38,12 @@ $("bConnect").onclick = async () => {
   try {
     port = await navigator.serial.requestPort({});
     transport = new Transport(port, false);
-    loader = new ESPLoader({ transport, baudrate: 921600, romBaudrate: 115200, terminal: term });
+    // Native USB (303a:1001) ignores baud rate, and esptool-js changes baud by closing and reopening the port,
+    // which can lose the device. Only change baud on real USB-UART bridges.
+    const native = port.getInfo().usbVendorId === VID;
+    loader = new ESPLoader({ transport, baudrate: native ? 115200 : 921600, romBaudrate: 115200, terminal: term });
     busy(true); phase("Connecting…");
-    chipText = await loader.main();
+    chipText = await loader.main($("resetMode").value);
     const desc = await loader.chip.getChipDescription(loader);
     const feats = await loader.chip.getChipFeatures(loader);
     const mac = await loader.chip.readMac(loader);

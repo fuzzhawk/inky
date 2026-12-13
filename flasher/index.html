@@ -32,6 +32,8 @@
   <section class="card">
     <h2>1 · Connect</h2>
     <p class="muted">Plug the X4 Pro in with a USB-C <i>data</i> cable. Click Connect and pick the “USB JTAG/serial debug unit” (or the port named for Espressif). If it won’t connect, power the device off, hold the button that enters download mode while plugging in, then try again.</p>
+    <label class="muted" style="display:block;margin-bottom:8px">Reset on connect
+      <select id="resetMode"><option value="default_reset">auto (reset into bootloader)</option><option value="no_reset">none: device is already in download mode</option><option value="usb_reset">USB reset</option></select></label>
     <button class="primary" id="bConnect">Connect</button><button id="bDisconnect" disabled>Disconnect</button>
     <dl id="chip" style="margin-top:10px"></dl>
   </section>
