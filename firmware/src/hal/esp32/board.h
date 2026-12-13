@@ -42,7 +42,7 @@
 #define FL_COOL_PIN   8
 #define FL_WARM_PIN   9
 #define FL_PWM_HZ  19000
-#define FL_PWM_BITS  12      // 19 kHz x 4096 steps fits the 80 MHz LEDC clock
+#define FL_PWM_BITS  10      // 12 bits at 19 kHz is rejected by the LEDC driver on this chip (seen in the boot log); 10 works (probe)
 
 // Battery: CW2017 fuel gauge (no battery ADC pin). RTC: BM8563. Both on the touch I2C bus. [probe: confirmed]
 #define GAUGE_ADDR 0x63

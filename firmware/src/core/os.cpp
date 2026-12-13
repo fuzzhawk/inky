@@ -165,13 +165,15 @@ static void handleRaw(const RawInput& r) {
 }
 
 void step() {
-  uint32_t now = hal::millis();
   RawInput r; int n = 0;
   while (n++ < 32 && hal::pollInput(r)) handleRaw(r);
-  if (g_t.down && !g_t.dragging && !g_t.longFired && now - g_t.t0 > 600) {
+  // read the clock AFTER polling: an input stamped later than "now" made now - t0 wrap round, so every tap
+  // turned into a long press on the device (the simulator stamps events in advance and never hit this)
+  uint32_t now = hal::millis();
+  if (g_t.down && !g_t.dragging && !g_t.longFired && (int32_t)(now - g_t.t0) > 600) {
     g_t.longFired = true; Event e{}; e.type = Event::LongPress; e.x = g_t.x0; e.y = g_t.y0; dispatch(e);
   }
-  if (g_heldBtn != Btn::None && now >= g_btnRepeatAt) { Event e{}; e.type = Event::ButtonRepeat; e.btn = g_heldBtn; g_btnRepeatAt = now + 150; dispatch(e); }
+  if (g_heldBtn != Btn::None && (int32_t)(now - g_btnRepeatAt) >= 0) { Event e{}; e.type = Event::ButtonRepeat; e.btn = g_heldBtn; g_btnRepeatAt = now + 150; dispatch(e); }
   if (App* a = current()) a->tick();
   if (g_toastUntil && now > g_toastUntil) { g_toastUntil = 0; invalidate(Refresh::Partial); }
   if (g_dirty) {
