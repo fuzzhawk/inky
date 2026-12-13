@@ -1,43 +1,57 @@
 #pragma once
 // ============================================================================
-//  X4 Pro pin map. ALL VALUES BELOW ARE UNVERIFIED PLACEHOLDERS.
-//  Confirm on bring-up (see docs/BRINGUP.md): photograph the PCB, check the
-//  CrossPoint X4 Pro board definition if/when upstream lands it, and probe.
+//  X4 Pro pin map.
+//  [probe]  = confirmed on our unit by the inky probe (docs/BRINGUP.md)
+//  [comm]   = from community bring-up notes (calendula-os X4 Pro issue, x4prosim emulator),
+//             consistent with our probe's idle levels but not yet exercised by inky.
 // ============================================================================
-// Set to 1 only after bring-up confirms the power-button pin. Until then the firmware never enters deep sleep,
-// so a wrong wake pin can't leave the device asleep with no way to wake it.
+// Set to 1 only after the bring-up wizard's hardware check passes. Until then the firmware never enters
+// deep sleep, so a wrong wake pin can't leave the device asleep with no way to wake it.
 #define BOARD_VERIFIED 0
 
-// E-paper (assumed SSD1677-class controller, 800x480 panel, SPI)
-#define EPD_SCK    12
-#define EPD_MOSI   11
-#define EPD_CS     10
-#define EPD_DC      9
-#define EPD_RST    46
-#define EPD_BUSY    3
-#define EPD_SPI_HZ  20000000
-// Touch (assumed GT911-compatible, I2C)
-#define TP_SDA      8
-#define TP_SCL     18
-#define TP_INT     17
-#define TP_RST     16
-#define TP_ADDR  0x5D
-// Buttons (CONFIRMED by the probe on 2026-12-13: separate GPIOs, active low, external pull-ups)
-#define BTN_POWER    3       // right side, upper  (confirmed)
-#define BTN_NEXT     7       // right side, lower  (confirmed)
-#define BTN_PREV    -1       // left side          (TODO: not found yet, likely a digital-only pin)
-#define BTN_HOME    -1       // front, below screen (TODO)
+// Peripheral power. GPIO1 must be driven HIGH early in boot, before touching any peripheral. [comm]
+#define PWR_RAIL      1
+
+// E-paper, 800x480, SPI, no MISO. [comm] The controller differs by production batch: SSD1677 on early units,
+// UC8179/UC8279 on later ones. hal_esp32.cpp detects which at boot (BUSY idles low on SSD1677, high on UC81xx).
+#define EPD_SCK      12
+#define EPD_MOSI     11
+#define EPD_CS       13
+#define EPD_DC       18
+#define EPD_RST      14
+#define EPD_BUSY      6
+#define EPD_SPI_HZ   10000000
+#define EPD_UC_INVERT 0      // flip if the UC81xx path shows a negative image
+
+// Touch: GT911 on I2C0, shared with the RTC and fuel gauge. [comm]
+#define I2C_SDA      39
+#define I2C_SCL      38
+#define TP_INT       10      // idles low, pulses high per report
+#define TP_RST        4      // active low
+#define TP_PWR        2      // active low: LOW = touch controller powered
+#define TP_ADDR    0x5D
+// The capacitive Home key is reported by the GT911 (status register 0x814E, bit 4), not a GPIO. [comm]
+
+// Buttons: separate GPIOs, active low, external pull-ups. [probe]
+#define BTN_POWER     3      // right side, upper (deep-sleep wake pin)
+#define BTN_NEXT      7      // right side, lower
+#define BTN_PREV      0      // left side. GPIO0 is the boot strap: hold Previous + press Reset = download mode
 #define BTN_ACTIVE_LOW 1
-// Front light: two LED strings on PWM
-#define FL_WARM_PIN 38
-#define FL_COOL_PIN 39
-#define FL_PWM_BITS 14       // high resolution so we can go below the stock minimum
-// Battery voltage divider
-#define BAT_ADC_PIN  2
-#define BAT_DIVIDER  2.0f
-// microSD (SPI). Set SD_USE_MMC 1 if the board wires SDMMC instead
-#define SD_USE_MMC   0
-#define SD_SCK      36
-#define SD_MOSI     35
-#define SD_MISO     37
-#define SD_CS       34
+
+// Front light: two LED strings, LEDC PWM, active high. [comm]
+#define FL_COOL_PIN   8
+#define FL_WARM_PIN   9
+#define FL_PWM_HZ  19000
+#define FL_PWM_BITS  12      // 19 kHz x 4096 steps fits the 80 MHz LEDC clock
+
+// Battery: CW2017 fuel gauge (no battery ADC pin). RTC: BM8563. Both on the touch I2C bus. [comm]
+#define GAUGE_ADDR 0x63
+#define RTC_ADDR   0x51
+#define CHG_STAT     21      // charger status; polarity unconfirmed
+
+// microSD: native SDMMC, 1-bit (the slot does not work in SPI mode). Power is active low. [comm]
+#define SD_PWR        5
+#define SD_CLK       41
+#define SD_CMD       42
+#define SD_D0        40
+#define SD_KHZ    20000

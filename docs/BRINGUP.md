@@ -1,16 +1,19 @@
 # X4 Pro bring-up checklist
 
-All of `firmware/src/hal/esp32/board.h` is placeholders. Do these in order:
+`firmware/src/hal/esp32/board.h` now holds the full X4 Pro pin map: the buttons are confirmed by our probe, the rest comes
+from community bring-up notes and matches our probe's idle levels. The flasher's **bring-up wizard** checks the rest
+on the device (touch, Home key, battery gauge, clock, SD, front light, display controller and orientation).
 
-1. **Back up the stock firmware.** Read the flash with `esptool.py read_flash 0 ALL stock.bin`, and also note the official web-flasher restore path. Run `esptool.py flash_id` to get the flash size (platformio.ini assumes 16 MB).
-2. **Identify the parts.** Photograph the PCB and note the panel FPC marking (expected: SSD1677-class, 800×480), the touch IC (GT911? FT6336?), the front-light driver, and the SD wiring (SPI or SDMMC). Check whether CrossPoint has an X4 Pro board file by now and copy pins from it.
-3. **Display.** Fill in the EPD_* pins and check that the Full refresh shows the launcher. If the image is rotated or mirrored, fix `rotate()` in `hal_esp32.cpp`.
-4. **Fast waveform (the experiment).** `Refresh::Fast` currently writes a high fake temperature (`0x1A`) so the panel's OTP picks its shortest waveform, then runs a differential update (`0x22 0xDC`). Run Lab → Refresh timing and Lab → Gray/ghosting. If ghosting is bad, try a custom LUT (`0x32`) for a DU/A2-style 1-bit waveform. This decides the scrolling feel.
-5. **Touch.** Run Lab → Touch sampling, then fix the coordinate mapping in `touchPoll()` (swap/flip). Check the sample rate; the feed needs about 60 Hz or more for smooth drags.
-6. **Buttons.** Log `analogReadMilliVolts(BTN_LADDER_PIN)` for each button and fill in `LADDER_MV`, or switch to direct GPIOs.
-7. **Front light.** Confirm the warm and cool pins, then check how low `light=1` goes. The cubic curve gives about 1/16384 duty at 1%.
-8. **Battery** divider ratio, and **deep sleep** wake on the power button.
-9. If ghosting is too strong while scrolling, fall back to snap scrolling: the feed's button paging already works that way.
+1. **Back up the stock firmware** (flasher → Back up full flash). Done: see below.
+2. **Run the wizard** with the probe flashed, and share the report.
+3. **Display.** The panel controller varies by batch: SSD1677 on early units, UC8179/UC8279 on later ones. The HAL picks
+   one at boot from the BUSY idle level (override with `epd=ssd` or `epd=uc` in `inky/settings.txt`). Set the orientation
+   in `rotate()` from the wizard's test-pattern answer; flip `EPD_UC_INVERT` if the image is negative.
+4. **Fast waveform (the experiment).** SSD1677: a fake high temperature (`0x1A`) picks the shortest OTP waveform with a
+   differential update (`0x22 0xDC`). UC81xx: a fixed temperature (`0xE0 0x02`, `0xE5`) does the same. Run Lab →
+   Refresh timing and Lab → Gray/ghosting. This decides the scrolling feel.
+5. **Touch.** GT911 reports portrait coordinates; check the corners in Lab → Touch sampling and the sample rate (the feed wants ~60 Hz).
+6. **Deep sleep** wake on the power button (GPIO 3), then set `BOARD_VERIFIED 1`.
 
 ## Findings so far (probe report, 2026-12-13)
 
@@ -20,7 +23,23 @@ All of `firmware/src/hal/esp32/board.h` is placeholders. Do these in order:
 | Stock backup | 16 MB, MD5 70658d75ac9c319e23aaa907b1ee9501 |
 | Power button | **GPIO 3**, active low, external pull-up |
 | Next page | **GPIO 7**, active low, external pull-up |
-| Previous page, Home | not seen yet (probe bug: digital-only pins were not configured as inputs; fixed) |
-| Pins idling high (3.1 V) | GPIO 1, 2, 5, 6 (pull-ups: I²C / SPI CS / interrupt candidates), 12 (3.05 V), 11 (2.8 V) |
-| Mid-level analog | GPIO 10 ≈ 1.00 V, 15 ≈ 1.19 V, 16 ≈ 0.84 V, 18 ≈ 1.02 V (battery divider candidates) |
+| Previous page | **GPIO 0**, active low (the boot strap pin: hold Previous + press Reset = download mode) |
+| Home | capacitive key read through the GT911 touch controller, not a GPIO (community notes) |
+| Idle levels that match the community map | GPIO 1 high (peripheral rail), 2 high (touch power off, active low), 5 high (SD power off, active low), 38/39 high (I²C pull-ups), 10 ≈ 1 V (touch INT), 21 high (charger status), 40–42 low (SD unpowered) |
 | Physical layout | top: microSD, Reset (EN); left: Previous; right: Power (upper), Next (lower); front: Home |
+
+## Community pin map (X4 Pro)
+
+From the calendula-os X4 Pro bring-up issue (hardware-verified on one unit) and the x4prosim emulator. Not yet run by inky.
+
+| Function | Pins |
+|---|---|
+| Peripheral rail | GPIO 1, drive HIGH early in boot |
+| E-paper SPI (no MISO), 10 MHz | SCK 12, MOSI 11, CS 13, DC 18, RST 14, BUSY 6 |
+| I²C0, 400 kHz | SDA 39, SCL 38: GT911 touch 0x5D, BM8563 RTC 0x51, CW2017 fuel gauge 0x63 |
+| Touch | INT 10, RST 4 (active low), power 2 (active low); Home = GT911 key (status 0x814E bit 4) |
+| Front light (LEDC, active high) | cool 8, warm 9 |
+| microSD (1-bit SDMMC, no SPI mode), 20 MHz | CLK 41, CMD 42, D0 40, power 5 (active low; power-cycle per mount attempt) |
+| Charger status | GPIO 21 (polarity unconfirmed) |
+| Battery | read from the CW2017 (no ADC divider) |
+
