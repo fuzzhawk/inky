@@ -189,8 +189,19 @@ static void touchPower() {
   pinMode(TP_INT, OUTPUT); digitalWrite(TP_INT, LOW);
   pinMode(TP_RST, OUTPUT); digitalWrite(TP_RST, LOW);
   pinMode(TP_PWR, OUTPUT); digitalWrite(TP_PWR, LOW); delay(20);
-  digitalWrite(TP_RST, HIGH); delay(10);
+  digitalWrite(TP_RST, HIGH); delay(55);          // GT911 datasheet: INT stays low >= 50 ms after RST rises
   pinMode(TP_INT, INPUT); delay(60);
+}
+// Touch diagnostics: counters shown in the "alive" line, and a register dump at boot.
+static struct { uint32_t ok, fail, ready, points, intLow, recovers; uint8_t lastSt; } g_td;
+static void touchDump(const char* when) {
+  uint8_t cmd = 0xEE, cfg[186] = {0};
+  bool a = i2cRead(TP_ADDR, 0x8040, true, &cmd, 1);
+  bool b = i2cRead(TP_ADDR, 0x8047, true, cfg, 93) && i2cRead(TP_ADDR, 0x8047 + 93, true, cfg + 93, 93);   // 0x8047..0x8100
+  uint8_t sum = 0; for (int i = 0; i < 184; i++) sum += cfg[i]; sum = (uint8_t)(~sum + 1);
+  hal::log("touch %s: cmd %s0x%02X, config %s v%d %dx%d max %d sw1 0x%02X sw2 0x%02X, checksum %s (0x%02X vs 0x%02X), INT %d",
+           when, a ? "" : "?", cmd, b ? "read" : "UNREADABLE", cfg[0], cfg[1] | cfg[2] << 8, cfg[3] | cfg[4] << 8, cfg[5], cfg[6], cfg[7],
+           sum == cfg[184] ? "ok" : "BAD", cfg[184], sum, digitalRead(TP_INT));
 }
 static void touchRecover(const char* why) {
   std::lock_guard<std::recursive_mutex> lk(g_i2c);
@@ -201,16 +212,19 @@ static void touchRecover(const char* why) {
   i2cStart();
   uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4);
   hal::log("touch: recovered (%s; bus was %s); controller %s", why, stuck ? "stuck" : "idle", ok ? "answers" : "still silent");
+  g_td.recovers++; i2cWrite16(TP_ADDR, 0x8040, 0); touchDump("after recovery");
 }
 static void touchPoll() {
   static uint32_t last = 0, failSince = 0, lastRecover = 0; if (millis() - last < 12) return; last = millis();
   uint8_t st, p[8];
+  if (!digitalRead(TP_INT)) g_td.intLow++;
   if (!i2cRead(TP_ADDR, 0x814E, true, &st, 1)) {
+    g_td.fail++;
     if (!failSince) failSince = millis();
     if (millis() - failSince > 1000 && millis() - lastRecover > 5000) { lastRecover = millis(); failSince = 0; touchRecover("no answer for 1 s"); }
     return;
   }
-  failSince = 0;
+  failSince = 0; g_td.ok++; g_td.lastSt = st;
   // Health check every 10 s: the controller can keep answering while its firmware has wandered off (garbage IDs).
   static uint32_t lastCheck = 0;
   if (!g_touchDown && millis() - lastCheck > 10000) {
@@ -220,7 +234,7 @@ static void touchPoll() {
     }
   }
   if (!(st & 0x80)) return;
-  int n = st & 0x0F;
+  int n = st & 0x0F; g_td.ready++; if (n) g_td.points++;
   if (n > 0) i2cRead(TP_ADDR, 0x814F, true, p, 8);
   i2cWrite16(TP_ADDR, 0x814E, 0);
   RawInput r; r.t = millis();
@@ -229,8 +243,9 @@ static void touchPoll() {
   if (n > 0) {
     // GT911 reports portrait coordinates (x 0..479, y 0..799) like our framebuffer. Flips are set at bring-up.
     int x = p[1] | (p[2] << 8), y = p[3] | (p[4] << 8);
+    if (!g_touchDown) hal::log("touch down %d,%d", x, y);
     r.x = x; r.y = y; r.kind = g_touchDown ? RawInput::TouchMove : RawInput::TouchDown; g_touchDown = true; g_in.push_back(r);
-  } else if (g_touchDown) { g_touchDown = false; r.kind = RawInput::TouchUp; if (!g_in.empty()) { r.x = g_in.back().x; r.y = g_in.back().y; } g_in.push_back(r); }
+  } else if (g_touchDown) { g_touchDown = false; hal::log("touch up"); r.kind = RawInput::TouchUp; if (!g_in.empty()) { r.x = g_in.back().x; r.y = g_in.back().y; } g_in.push_back(r); }
 }
 // ---------------- buttons ----------------
 static Btn g_btn = Btn::None;
@@ -272,7 +287,8 @@ void init() {
       tm.tm_mday = bcd(t[3] & 0x3F); tm.tm_mon = bcd(t[5] & 0x1F) - 1; tm.tm_year = 100 + bcd(t[6]);
       struct timeval tv = {mktime(&tm), 0}; settimeofday(&tv, nullptr);
     } }
-  { uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4); log("boot: i2c up, rtc set, touch %s %c%c%c", ok ? "ok" : "NO ANSWER", id[0], id[1], id[2]); }
+  { uint8_t id[4] = {0}; bool ok = i2cRead(TP_ADDR, 0x8140, true, id, 4); log("boot: i2c up, rtc set, touch %s %c%c%c", ok ? "ok" : "NO ANSWER", id[0], id[1], id[2]);
+    if (ok) { i2cWrite16(TP_ADDR, 0x8040, 0); touchDump("at boot"); } }
   for (int p : {BTN_POWER, BTN_NEXT, BTN_PREV}) if (p >= 0) pinMode(p, INPUT);   // external pull-ups on the board
   log("boot: buttons power=%d next=%d prev=%d (1 = released)", digitalRead(BTN_POWER), digitalRead(BTN_NEXT), digitalRead(BTN_PREV));
   ledcAttach(FL_WARM_PIN, FL_PWM_HZ, FL_PWM_BITS); ledcAttach(FL_COOL_PIN, FL_PWM_HZ, FL_PWM_BITS);
@@ -293,6 +309,11 @@ uint32_t millis() { return ::millis(); }
 void delayMs(uint32_t ms) { ::delay(ms); }
 void* bigAlloc(size_t n) { void* p = heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM); return p ? p : calloc(1, n); }
 void bigFree(void* p) { free(p); }
+std::string touchDiag() {
+  char b[120]; snprintf(b, sizeof b, "touch reads %u ok/%u fail, ready %u, points %u, INT low %u, st 0x%02X, recovers %u",
+                        g_td.ok, g_td.fail, g_td.ready, g_td.points, g_td.intLow, g_td.lastSt, g_td.recovers);
+  return b;
+}
 bool pollInput(RawInput& ev) { touchPoll(); buttonsPoll(); if (g_in.empty()) return false; ev = g_in.front(); g_in.pop_front(); return true; }
 void frontlight(int level, int warmth) {
   // perceptual curve: level^3 gives very fine steps at the dim end (1% ~ 1/16384 duty)
