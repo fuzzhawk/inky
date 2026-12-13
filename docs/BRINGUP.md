@@ -24,7 +24,13 @@ on the device (touch, Home key, battery gauge, clock, SD, front light, display c
 | Power button | **GPIO 3**, active low, external pull-up |
 | Next page | **GPIO 7**, active low, external pull-up |
 | Previous page | **GPIO 0**, active low (the boot strap pin: hold Previous + press Reset = download mode) |
-| Home | capacitive key read through the GT911 touch controller, not a GPIO (community notes) |
+| Home | **GT911 key**: status register 0x814E bit 4 (0x90 while touched), confirmed |
+| Touch | **GT911** at 0x5D, ID "911", fw 0x1060, 480×800; portrait coordinates, no flips (top-left tap = 60,46; bottom-right = 438,708) |
+| Battery gauge | **CW2017** at 0x63: 4337 mV, 100 % on USB (VCELL × 5/16 mV, SOC = reg 0x04) |
+| Clock | **BM8563** at 0x51, running, holds local time |
+| microSD | **1-bit SDMMC** (41/42/40, power 5 low) mounts; stock folders Books/, Fonts/, XTData/, XTCache/, Pushed Books/ |
+| Display | **UC81xx** (BUSY_N idles high, power-on 40 ms, REV 00 00 02). The generic 800x480 UC8179 init drew an inverted image with gate rows interleaved into two halves; switched to the FreeInk X4 Pro init (800x600 window, rows from 120, 0xE1 0x02 gate scan, 1 = white). Panel column 0 = top of the portrait screen. |
+| Front light | GPIO 8/9 LEDC at 50 % did nothing on the first try (pins had been read as analog first); retest drives them digitally, then sweeps other free pins |
 | Idle levels that match the community map | GPIO 1 high (peripheral rail), 2 high (touch power off, active low), 5 high (SD power off, active low), 38/39 high (I²C pull-ups), 10 ≈ 1 V (touch INT), 21 high (charger status), 40–42 low (SD unpowered) |
 | Physical layout | top: microSD, Reset (EN); left: Previous; right: Power (upper), Next (lower); front: Home |
 

@@ -9,6 +9,7 @@
 #include <esp_mac.h>
 #include <esp_heap_caps.h>
 #include <SD_MMC.h>
+#include <driver/gpio.h>
 
 // X4 Pro map from community bring-up notes (see firmware/src/hal/esp32/board.h). Used by the "x4" checks.
 namespace x4 {
@@ -156,7 +157,7 @@ static void epdDetect(String& js) {
   // confirm by behaviour: SSD1677 raises BUSY during SW reset; UC81xx pulls BUSY_N low during power-on
   int ssdMs = 0, ucMs = 0;
   if (idle == 0) { eCmd(0x12); ssdMs = busyFor(1, 2000); }
-  else { eCmd(0x01); for (uint8_t d : {0x07, 0x07, 0x3F, 0x3F}) eDat(d); eCmd(0x04); ucMs = busyFor(0, 2000); eCmd(0x02); busyFor(0, 2000); }
+  else { eCmd(0x04); ucMs = busyFor(0, 2000); eCmd(0x02); busyFor(0, 2000); }
   epdCtl = idle ? (ucMs > 0 ? 1 : -1) : (ssdMs > 0 ? 0 : -1);
   js += ",\"epd\":{\"busyIdle\":" + String(idle) + ",\"ssdResetMs\":" + ssdMs + ",\"ucPowerOnMs\":" + ucMs + ",\"rev\":\"" + rev + "\",\"flg\":\"" + flg +
         "\",\"ssdStatus\":\"" + ssdStatus + "\",\"ctl\":\"" + (epdCtl == 0 ? "SSD1677" : epdCtl == 1 ? "UC81xx" : "unknown") + "\"}";
@@ -168,33 +169,45 @@ static bool patternBlack(int x, int y, int pat) {
   if (pat == 1) return true;
   return (x < 200 && y < 200) || (x >= 720 && y < 80);
 }
-static void epdDraw(int pat) {
+static void epdDraw(int pat, int inv) {
   if (!x4Up) x4Power();
   String js; if (epdCtl < 0) epdDetect(js);
   ePins(); uint32_t t0 = millis(); int busyMs = 0;
-  auto stream = [&](bool oneIsBlack) {
-    digitalWrite(x4::EPD_DC, 1); digitalWrite(x4::EPD_CS, 0);
-    for (int y = 0; y < 480; y++) for (int xb = 0; xb < 100; xb++) {
-      uint8_t v = 0; for (int k = 0; k < 8; k++) if (patternBlack(xb * 8 + k, y, pat) == oneIsBlack) v |= 0x80 >> k;
-      bbByte(v);
-    }
-    digitalWrite(x4::EPD_CS, 1);
-  };
   if (epdCtl == 1) {
-    eReset();
-    eCmd(0x01); for (uint8_t d : {0x07, 0x07, 0x3F, 0x3F}) eDat(d);
-    eCmd(0x06); for (uint8_t d : {0x17, 0x17, 0x28, 0x17}) eDat(d);
-    eCmd(0x04); busyFor(0, 2000);
-    eCmd(0x00); eDat(0x1F);
-    eCmd(0x61); for (uint8_t d : {0x03, 0x20, 0x01, 0xE0}) eDat(d);
-    eCmd(0x15); eDat(0x00);
-    eCmd(0x50); eDat(0x10); eDat(0x07);
-    eCmd(0x60); eDat(0x22);
-    eCmd(0x10); stream(false);     // old image: 1 = white
-    eCmd(0x13); stream(true);      // new image: 1 = black
-    eCmd(0x12); delay(100); busyMs = busyFor(0, 15000);
-    eCmd(0x02); busyFor(0, 2000);
+    // UC8279 as wired on the X4 Pro (FreeInk Uc8279X4Driver): 800x600 controller window, visible rows 120..599,
+    // gate-scan order 0xE1 0x02, 1 = white in both RAM planes (inv=1 flips that).
+    auto plane = [&](uint8_t cmd, bool blank) {
+      eCmd(cmd); digitalWrite(x4::EPD_DC, 1); digitalWrite(x4::EPD_CS, 0);
+      for (int r = 0; r < 600; r++) for (int xb = 0; xb < 100; xb++) {
+        uint8_t v = 0xFF;
+        if (!blank && r >= 120) { int y = r - 120; v = 0; for (int k = 0; k < 8; k++) if (!patternBlack(xb * 8 + k, y, pat)) v |= 0x80 >> k; }
+        bbByte(inv ? ~v : v);
+      }
+      digitalWrite(x4::EPD_CS, 1);
+    };
+    digitalWrite(x4::EPD_RST, 1); delay(10); eReset(); delay(50);
+    eCmd(0x00); eDat(0x37); eDat(0x48);
+    eCmd(0x61); for (uint8_t d : {0x03, 0x20, 0x02, 0x58}) eDat(d);
+    eCmd(0x65); for (int i = 0; i < 4; i++) eDat(0);
+    eCmd(0x03); eDat(0x00);
+    eCmd(0x30); eDat(0x09);
+    eCmd(0xE1); eDat(0x02);
+    plane(0x13, false);
+    plane(0x10, true);
+    eCmd(0x50); eDat(0x97); eCmd(0xE0); eDat(0x02); eCmd(0xE5); eDat(0x1E);
+    eCmd(0x04); busyFor(0, 3000); eCmd(0x82); eDat(0x14);
+    eCmd(0x00); eDat(0x17); eDat(0x48);
+    eCmd(0x12); busyMs = busyFor(0, 15000);
+    eCmd(0x02); busyFor(0, 3000);
   } else {
+    auto stream = [&]() {
+      digitalWrite(x4::EPD_DC, 1); digitalWrite(x4::EPD_CS, 0);
+      for (int y = 0; y < 480; y++) for (int xb = 0; xb < 100; xb++) {
+        uint8_t v = 0; for (int k = 0; k < 8; k++) if (!patternBlack(xb * 8 + k, y, pat)) v |= 0x80 >> k;
+        bbByte(inv ? ~v : v);
+      }
+      digitalWrite(x4::EPD_CS, 1);
+    };
     eReset(); eCmd(0x12); busyFor(1, 2000);
     eCmd(0x18); eDat(0x80);
     eCmd(0x0C); for (uint8_t d : {0xAE, 0xC7, 0xC3, 0xC0, 0x40}) eDat(d);
@@ -203,10 +216,10 @@ static void epdDraw(int pat) {
     eCmd(0x11); eDat(0x03);
     eCmd(0x44); eDat(0); eDat(0); eDat(0x1F); eDat(0x03);
     eCmd(0x45); eDat(0); eDat(0); eDat(0xDF); eDat(0x01);
-    for (uint8_t ram : {0x24, 0x26}) { eCmd(0x4E); eDat(0); eDat(0); eCmd(0x4F); eDat(0); eDat(0); eCmd(ram); stream(false); }
+    for (uint8_t ram : {0x24, 0x26}) { eCmd(0x4E); eDat(0); eDat(0); eCmd(0x4F); eDat(0); eDat(0); eCmd(ram); stream(); }
     eCmd(0x22); eDat(0xF7); eCmd(0x20); busyMs = busyFor(1, 15000);
   }
-  Serial.printf("{\"t\":\"epddraw\",\"ctl\":\"%s\",\"pattern\":%d,\"busyMs\":%d,\"totalMs\":%lu}\n", epdCtl == 1 ? "UC81xx" : "SSD1677", pat, busyMs, millis() - t0);
+  Serial.printf("{\"t\":\"epddraw\",\"inv\":%d,\"ctl\":\"%s\",\"pattern\":%d,\"busyMs\":%d,\"totalMs\":%lu}\n", inv, epdCtl == 1 ? "UC81xx" : "SSD1677", pat, busyMs, millis() - t0);
 }
 
 static void x4Check() {
@@ -261,11 +274,33 @@ static void tpStream(uint32_t ms) {
   }
   Serial.println("{\"t\":\"log\",\"msg\":\"touch stream done\"}");
 }
+// 0 and 1023 drive the pin as a plain digital output (LOW / HIGH); anything in between uses LEDC PWM.
+static bool lightPwm[49];
+static void lightPin(int p, int v) {
+  if (lightPwm[p]) { ledcDetach(p); lightPwm[p] = false; }
+  pinMode(p, OUTPUT);   // take the pad back from the ADC first
+  if (v <= 0 || v >= 1023) { digitalWrite(p, v > 0); return; }
+  lightPwm[p] = ledcAttach(p, 19000, 10);
+  if (lightPwm[p]) ledcWrite(p, v); else Serial.printf("{\"t\":\"log\",\"msg\":\"ledcAttach failed on pin %d\"}\n", p);
+}
+// Front-light hunt: drive each candidate pin HIGH for 2.5 s at the weakest drive strength (~5 mA, safe even if
+// another chip drives the same line), then release it. The wizard asks the user to click when the light comes on.
+static void lightSweep() {
+  if (!x4Up) x4Power();
+  lightPin(x4::FL_COOL, 0); lightPin(x4::FL_WARM, 0);
+  for (int p : {8, 9, 15, 16, 17, 45, 46, 47, 48}) {
+    driven[p] = true; Serial.printf("{\"t\":\"sweep\",\"pin\":%d}\n", p);
+    pinMode(p, OUTPUT); gpio_set_drive_capability((gpio_num_t)p, GPIO_DRIVE_CAP_0); digitalWrite(p, 1);
+    delay(2500);
+    digitalWrite(p, 0); pinMode(p, INPUT); gpio_set_drive_capability((gpio_num_t)p, GPIO_DRIVE_CAP_2);
+    delay(300);
+  }
+  Serial.println("{\"t\":\"log\",\"msg\":\"light sweep done\"}");
+}
 static void light(int cool, int warm) {
   if (!x4Up) x4Power();
-  for (int p : {x4::FL_COOL, x4::FL_WARM}) { ledcDetach(p); ledcAttach(p, 19000, 10); }
-  ledcWrite(x4::FL_COOL, cool); ledcWrite(x4::FL_WARM, warm);
-  Serial.printf("{\"t\":\"log\",\"msg\":\"light cool %d warm %d (of 1023)\"}\n", cool, warm);
+  lightPin(x4::FL_COOL, cool); lightPin(x4::FL_WARM, warm);
+  Serial.printf("{\"t\":\"log\",\"msg\":\"light cool %d warm %d (of 1023), pins read %d/%d\"}\n", cool, warm, digitalRead(x4::FL_COOL), digitalRead(x4::FL_WARM));
 }
 
 static void handle(String l) {
@@ -282,8 +317,9 @@ static void handle(String l) {
   else if (cmd == "x4") x4Check();
   else if (cmd == "tp") tpStream(n >= 1 && a[0] > 0 && a[0] < 60000 ? a[0] : 8000);
   else if (cmd == "light" && n >= 2) light(constrain(a[0], 0, 1023), constrain(a[1], 0, 1023));
-  else if (cmd == "epdtest") epdDraw(n >= 1 ? a[0] : 2);
-  else Serial.println("{\"t\":\"log\",\"msg\":\"commands: x4 | tp MS | light COOL WARM | epdtest 0/1/2 | info | snap | i2c | touch MS | pwm PIN DUTY | out PIN 0/1 | in PIN | epd SCK MOSI CS DC RST BUSY [black]\"}");
+  else if (cmd == "lightsweep") lightSweep();
+  else if (cmd == "epdtest") epdDraw(n >= 1 ? a[0] : 2, n >= 2 ? a[1] : 0);
+  else Serial.println("{\"t\":\"log\",\"msg\":\"commands: x4 | tp MS | light COOL WARM | lightsweep | epdtest 0/1/2 [inv] | info | snap | i2c | touch MS | pwm PIN DUTY | out PIN 0/1 | in PIN | epd SCK MOSI CS DC RST BUSY [black]\"}");
 }
 void setup() {
   Serial.begin(115200); uint32_t t = millis(); while (!Serial && millis() - t < 3000) delay(10);

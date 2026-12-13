@@ -30,18 +30,12 @@ static std::deque<RawInput> g_in;
 // ---------------- e-paper: SSD1677 or UC81xx, detected at boot ----------------
 enum class Ctl { Ssd, Uc };
 static Ctl g_ctl = Ctl::Uc;
-static uint8_t g_old[800 / 8 * 480];      // last frame sent (panel-native, 1 = white), for differential updates
 static bool busyNow() { return digitalRead(EPD_BUSY) == (g_ctl == Ctl::Ssd ? HIGH : LOW); }   // SSD: BUSY high; UC: BUSY_N low
-static void epdWait(uint32_t timeout = 5000) { uint32_t t = millis(); delay(1); while (busyNow() && millis() - t < timeout) delay(1); }
+static void epdWait(uint32_t timeout = 10000) { uint32_t t = millis(); delay(1); while (busyNow() && millis() - t < timeout) delay(1); }
 static void epdCmd(uint8_t c) { digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); epdSpi.transfer(c); digitalWrite(EPD_CS, HIGH); }
 static void epdData(const uint8_t* d, size_t n) { digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); epdSpi.writeBytes(d, n); digitalWrite(EPD_CS, HIGH); }
 static void epdData1(uint8_t b) { epdData(&b, 1); }
-static void epdDataInv(const uint8_t* d, size_t n) {   // stream ~d without a second 48 KB buffer
-  uint8_t t[256]; digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW);
-  for (size_t i = 0; i < n; i += sizeof t) { size_t k = n - i < sizeof t ? n - i : sizeof t; for (size_t j = 0; j < k; j++) t[j] = ~d[i + j]; epdSpi.writeBytes(t, k); }
-  digitalWrite(EPD_CS, HIGH);
-}
-static void epdReset() { digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(20); }
+static void epdReset() { digitalWrite(EPD_RST, HIGH); delay(10); digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); }
 // After reset, an idle SSD1677 holds BUSY low and an idle UC81xx holds BUSY_N high.
 static Ctl epdDetect() {
   std::string force = inkyCfg("epd");
@@ -66,22 +60,33 @@ static void ssdWindow() {
   epdCmd(0x4E); { uint8_t d[] = {0, 0}; epdData(d, 2); }
   epdCmd(0x4F); { uint8_t d[] = {0, 0}; epdData(d, 2); }
 }
-// UC8179/UC8279 (KW mode, OTP waveforms). Values follow the common 800x480 UC8179 panel init.
+// UC8279 as wired on the X4 Pro, following the FreeInk SDK's Uc8279X4Driver: the controller is set to 800x600 and
+// the 480 visible gate rows start at row 120; 0xE1 0x02 sets the panel's gate-scan order. 1 = white in both planes.
+static bool g_ucOn = false;
+static const uint8_t kWhiteRow[100] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static void ucData(std::initializer_list<uint8_t> d) { for (uint8_t b : d) epdData1(b); }
 static void ucInit() {
-  epdReset();
-  epdCmd(0x01); { uint8_t d[] = {0x07, 0x07, 0x3F, 0x3F}; epdData(d, 4); }   // power setting
-  epdCmd(0x06); { uint8_t d[] = {0x17, 0x17, 0x28, 0x17}; epdData(d, 4); }   // booster soft start
-  epdCmd(0x04); epdWait();                                                    // power on
-  epdCmd(0x00); epdData1(0x1F);                                               // KW mode, OTP LUT
-  epdCmd(0x61); { uint8_t d[] = {0x03, 0x20, 0x01, 0xE0}; epdData(d, 4); }   // 800 x 480
-  epdCmd(0x15); epdData1(0x00);
-  epdCmd(0x50); { uint8_t d[] = {0x10, 0x07}; epdData(d, 2); }               // VCOM / data interval
-  epdCmd(0x60); epdData1(0x22);
+  epdReset(); delay(50);
+  epdCmd(0x00); ucData({0x37, 0x48});                 // panel setting
+  epdCmd(0x61); ucData({0x03, 0x20, 0x02, 0x58});     // 800 x 600
+  epdCmd(0x65); ucData({0x00, 0x00, 0x00, 0x00});     // gate/source start
+  epdCmd(0x03); epdData1(0x00);                       // power off sequence
+  epdCmd(0x30); epdData1(0x09);                       // PLL
+  epdCmd(0xE1); epdData1(0x02);                       // gate scan order
+  g_ucOn = false;
+}
+static void ucPowerOn() { if (g_ucOn) return; epdCmd(0x04); epdWait(); epdCmd(0x82); epdData1(0x14); g_ucOn = true; }
+static void ucPlane(uint8_t cmd, const uint8_t* img) {   // img: 480 rows x 100 bytes, 1 = white; null = all white
+  epdCmd(cmd); digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW);
+  for (int r = 0; r < 600; r++) epdSpi.writeBytes(img && r >= 120 ? img + (r - 120) * 100 : kWhiteRow, 100);
+  digitalWrite(EPD_CS, HIGH);
 }
 static void epdInit() { if (g_ctl == Ctl::Ssd) ssdInit(); else ucInit(); g_epdAsleep = false; }
-static void ucNew(const uint8_t* img) { if (EPD_UC_INVERT) epdData(img, sizeof g_rot); else epdDataInv(img, sizeof g_rot); }
-static void ucOld(const uint8_t* img) { if (EPD_UC_INVERT) epdDataInv(img, sizeof g_rot); else epdData(img, sizeof g_rot); }
-// portrait 480x800 (1 = black) -> panel 800x480 (1 = white). Orientation is set from the wizard's display test.
+// portrait 480x800 (1 = black) -> panel rows (1 = white). Panel column 0 is the top of the portrait screen (confirmed);
+// EPD_ROW0_LEFT says which edge panel row 0 is on.
 static void rotate(const uint8_t* src) {
   memset(g_rot, 0xFF, sizeof g_rot);
   for (int py = 0; py < 800; py++) {
@@ -89,7 +94,7 @@ static void rotate(const uint8_t* src) {
     for (int bx = 0; bx < 60; bx++) {
       uint8_t b = row[bx]; if (!b) continue;
       for (int k = 0; k < 8; k++) if (b & (0x80 >> k)) {
-        int px = bx * 8 + k; int X = py, Y = 479 - px;
+        int px = bx * 8 + k; int X = py, Y = EPD_ROW0_LEFT ? px : 479 - px;
         g_rot[Y * 100 + (X >> 3)] &= ~(0x80 >> (X & 7));
       }
     }
@@ -109,19 +114,30 @@ void displayPush(const uint8_t* buf, Refresh m) {
     epdCmd(0x20); epdWait(m == Refresh::Full ? 6000 : 3000);
     ssdWindow(); epdCmd(0x26); epdData(g_rot, sizeof g_rot);   // remember as "old" image for next differential update
   } else {
-    // Full: internal temperature. Partial/Fast: fixed fake temperature selects the faster OTP waveforms (EXPERIMENTAL).
-    epdCmd(0xE0); epdData1(m == Refresh::Full ? 0x00 : 0x02);
-    if (m != Refresh::Full) { epdCmd(0xE5); epdData1(m == Refresh::Partial ? 0x5A : 0x6E); }
-    epdCmd(0x10); ucOld(g_haveOld ? g_old : g_rot);
-    epdCmd(0x13); ucNew(g_rot);
-    epdCmd(0x12); delay(1); epdWait(m == Refresh::Full ? 8000 : 4000);
-    memcpy(g_old, g_rot, sizeof g_old);
+    ucPlane(0x13, g_rot);
+    if (m == Refresh::Full) {
+      ucPlane(0x10, nullptr);                                       // white baseline
+      epdCmd(0x50); epdData1(0x97); epdCmd(0xE0); epdData1(0x02); epdCmd(0xE5); epdData1(0x1E);
+      ucPowerOn();
+      epdCmd(0x00); ucData({0x17, 0x48});
+      epdCmd(0x12); epdWait(15000);
+    } else {
+      // differential update over the visible window; Fast pretends the panel is hot (0x5A) for the shortest waveform
+      epdCmd(0x50); epdData1(0xD7); epdCmd(0xE0); epdData1(0x02); epdCmd(0xE5); epdData1(m == Refresh::Fast ? 0x5A : 0x1E);
+      epdCmd(0x03); epdData1(0x00); epdCmd(0xE1); epdData1(0x02);
+      ucPowerOn();
+      epdCmd(0x91); epdCmd(0x90); ucData({0x00, 0x00, 0x03, 0x1F, 0x00, 0x78, 0x02, 0x57, 0x01});
+      epdCmd(0x00); ucData({0x17, 0x48});
+      epdCmd(0x12); epdWait(8000);
+      epdCmd(0x92);
+    }
+    ucPlane(0x10, g_rot);                                           // displayed frame becomes "old" for the next update
   }
   g_haveOld = true;
 }
 void displaySleep() {
   if (g_ctl == Ctl::Ssd) { epdCmd(0x10); epdData1(0x01); }
-  else { epdCmd(0x02); epdWait(); epdCmd(0x07); epdData1(0xA5); }
+  else { if (g_ucOn) { epdCmd(0x02); epdWait(); } epdCmd(0x07); epdData1(0xA5); g_ucOn = false; }
   g_epdAsleep = true;
 }
 }

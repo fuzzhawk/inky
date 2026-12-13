@@ -13,7 +13,7 @@
 #define PWR_RAIL      1
 
 // E-paper, 800x480, SPI, no MISO. [comm] The controller differs by production batch: SSD1677 on early units,
-// UC8179/UC8279 on later ones. hal_esp32.cpp detects which at boot (BUSY idles low on SSD1677, high on UC81xx).
+// UC8179/UC8279 on later ones (ours: UC81xx, BUSY_N idles high). hal_esp32.cpp detects which at boot.
 #define EPD_SCK      12
 #define EPD_MOSI     11
 #define EPD_CS       13
@@ -21,7 +21,7 @@
 #define EPD_RST      14
 #define EPD_BUSY      6
 #define EPD_SPI_HZ   10000000
-#define EPD_UC_INVERT 0      // flip if the UC81xx path shows a negative image
+#define EPD_ROW0_LEFT 1      // panel row 0 at the left edge in portrait (Home key at the bottom); from the probe photo, to confirm
 
 // Touch: GT911 on I2C0, shared with the RTC and fuel gauge. [comm]
 #define I2C_SDA      39
