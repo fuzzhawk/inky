@@ -23,7 +23,7 @@ jobs:
         run: "! grep -rn 'thread_local' firmware/src --include=*.cpp --include=*.h"
       - name: Build firmware (16 MB, 8 MB) and probe
         working-directory: firmware
-        run: pio run -e x4pro -e x4pro_8mb -e probe
+        run: INKY_BUILD=${GITHUB_SHA::7} pio run -e x4pro -e x4pro_8mb -e probe
       - name: Memory report and crash decode
         working-directory: firmware
         run: |

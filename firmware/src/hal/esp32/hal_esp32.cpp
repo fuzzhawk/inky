@@ -21,6 +21,9 @@
 #include <stdarg.h>
 #include <deque>
 #include <mutex>
+#ifndef INKY_BUILD
+#define INKY_BUILD ""
+#endif
 #include <string.h>
 
 std::string inkyCfg(const char* k);   // main_esp32.cpp
@@ -273,7 +276,7 @@ void init() {
   pinMode(PWR_RAIL, OUTPUT); digitalWrite(PWR_RAIL, HIGH); delay(10);    // peripheral power first
   Serial.begin(115200);
   { uint32_t t = millis(); while (!Serial && millis() - t < 2000) delay(10); }   // give the monitor a moment to attach
-  log("boot: inky %s, reset reason %d, wake cause %d", __DATE__ " " __TIME__, (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
+  log("boot: inky build %s (%s), reset reason %d, wake cause %d", INKY_BUILD[0] ? INKY_BUILD : "local", __DATE__ " " __TIME__, (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
   pinMode(EPD_CS, OUTPUT); pinMode(EPD_DC, OUTPUT); pinMode(EPD_RST, OUTPUT); pinMode(EPD_BUSY, INPUT);
   digitalWrite(EPD_CS, HIGH);
   epdSpi.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS); epdSpi.beginTransaction(SPISettings(EPD_SPI_HZ, MSBFIRST, SPI_MODE0));

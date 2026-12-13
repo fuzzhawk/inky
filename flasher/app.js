@@ -134,8 +134,11 @@ async function getImage() {
   const m = manifest.find((x) => x.id === sel);
   if (m.flashSize && flashBytes && parseInt(m.flashSize) * 1048576 > flashBytes) throw new Error(`${m.name} needs ${m.flashSize} flash but this device has ${fmtMB(flashBytes)}`);
   phase(`Downloading ${m.file}…`);
-  const r = await fetch("firmware/" + m.file); if (!r.ok) throw new Error("download failed: " + r.status);
-  return { name: m.name, data: new Uint8Array(await r.arrayBuffer()) };
+  // never reuse a cached image: a stale copy silently flashed an old build once
+  const r = await fetch(`firmware/${m.file}?v=__V__`, { cache: "no-store" }); if (!r.ok) throw new Error("download failed: " + r.status);
+  const data = new Uint8Array(await r.arrayBuffer());
+  term.writeLine(`Downloaded ${m.file} from build __V__ (${fmtMB(data.length)}, MD5 ${md5(data)})`);
+  return { name: m.name, data };
 }
 // Flash in 512 KB pieces. Each piece is checked against the chip's own MD5 after writing (esptool-js only verifies
 // when asked to), retried on a stall, and progress survives a reconnect: a failed flash resumes at the failed piece.
