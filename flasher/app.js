@@ -178,7 +178,7 @@ async function openMonitor() {
     monPort = await findPort(); await monPort.open({ baudRate: 115200 });
     try { await monPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
     $("bMon").disabled = true; $("bMonStop").disabled = false; $("bConnect").disabled = true; $("monState").textContent = "listening";
-    monStop = false; readLoop(); return true;
+    monStop = false; note("[monitor] opened"); readLoop(); return true;
   } catch (e) { $("monState").textContent = "could not open: " + e.message; return false; }
 }
 async function restartDevice() {
@@ -186,8 +186,8 @@ async function restartDevice() {
   try {
     await monPort.setSignals({ dataTerminalReady: false, requestToSend: true }); await new Promise((r) => setTimeout(r, 120));
     await monPort.setSignals({ dataTerminalReady: false, requestToSend: false });
-    monLine("[restart signal sent: the port drops for a moment while the chip reboots]");
-  } catch (e) { monLine("[restart failed: " + e.message + "]"); }
+    note("[restart signal sent: the port drops for a moment while the chip reboots]");
+  } catch (e) { note("[restart failed: " + e.message + "]"); }
 }
 $("bRestart").onclick = restartDevice;
 $("bSaveLog").onclick = () => {
@@ -206,10 +206,34 @@ async function readLoop() {
           let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).replace(/\r$/, ""); buf = buf.slice(i + 1); handleLine(l); } }
       } finally { monReader.releaseLock(); }
     }
-  } catch (e) { monLine("[monitor] " + e.message); }
+  } catch (e) { note("[monitor] " + e.message); }
   try { await monPort.close(); } catch {}
   $("bMon").disabled = false; $("bMonStop").disabled = true; $("bConnect").disabled = false; $("monState").textContent = "closed";
+  if (!monStop) reconnectMonitor();
 }
+// The device's USB port vanishes whenever the chip resets (Reset button, Restart device, a crash, deep sleep).
+// Keep looking for it for a minute and reopen the monitor as soon as it is back, so boot output isn't lost.
+async function reconnectMonitor() {
+  note("[monitor] device disconnected; waiting for it to come back…"); $("monState").textContent = "waiting for the device…";
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000) {
+    if (monStop || monPort?.readable) return;   // closed by the user, or already reopened elsewhere
+    const ports = (await navigator.serial.getPorts()).filter((p) => p.getInfo().usbVendorId === VID);
+    for (const p of ports) {
+      try {
+        await p.open({ baudRate: 115200 }); monPort = p;
+        try { await monPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
+        note(`[monitor] reconnected after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+        $("bMon").disabled = true; $("bMonStop").disabled = false; $("bConnect").disabled = true; $("monState").textContent = "listening";
+        readLoop(); return;
+      } catch {}
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  note("[monitor] the device did not come back within 60 s (no USB port). It may be stuck before USB starts, or asleep.");
+  $("monState").textContent = "device gone";
+}
+function note(l) { monLine(l); rawLog.push(`${Date.now()} ${l}`); }
 async function send(cmd) {
   if (!monPort?.writable) return monLine("[open the monitor first]");
   const w = monPort.writable.getWriter(); await w.write(new TextEncoder().encode(cmd + "\n")); w.releaseLock(); monLine("> " + cmd);
