@@ -2,7 +2,7 @@
 id: indian
 subtitle: a dragon holding the waters, a boy at Death's door, an ocean churned for immortality, a war that was also a sermon
 style: inscription
-mark: ॐ
+mark: ☸
 order: 35
 week: mythology II
 colophon: Retold from the Rigveda, the Upanishads, the Puranas, the Mahabharata and the Ramayana. Quoted lines are from Donald Mackenzie's Indian Myth and Legend (1913), Kisari Mohan Ganguli's Mahabharata (1883–96), Edwin Arnold's Song Celestial (1885), Swami Paramananda's Upanishads (1919) and R. C. Dutt's Ramayana (1899). Pictures are Rajput, Pahari and Mughal paintings, Ravi Varma's oleographs, temple sculpture, and the plates in Mackenzie, credited on each card.

@@ -2,7 +2,7 @@
 id: slavic
 subtitle: a thunder god thrown in the river, a witch in a hut on hen's legs, a sorcerer whose death is hidden in an egg, and a giant too heavy for the earth
 style: inscription
-mark: ✶
+mark: ☼
 order: 36
 week: mythology II
 colophon: Retold from the Russian Primary Chronicle, Saxo Grammaticus, Helmold, Cosmas of Prague, Afanasyev's tales and the byliny of Kiev and Novgorod. Quoted lines are from W. R. S. Ralston's Russian Fairy Tales (1873), Arthur Ransome's Old Peter's Russian Tales (1916) and Richard Wilson's The Russian Story Book (1916). Pictures are by Ivan Bilibin, Viktor Vasnetsov, Ilya Repin and other Russian, Polish and Czech artists, and old lubok prints, credited on each card.

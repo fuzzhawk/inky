@@ -123,7 +123,7 @@ Rules:
 | `id` | folder name on the device. Defaults to the file name. |
 | `subtitle` | one line under the title on the home page. |
 | `style` | house style for every card (section 8). |
-| `mark` | one symbol shown before the deck name (☾ ✶ ⌁ ❦ ◈ ☉ ⚶ ♄ ☿ ✠ ⚙ …). |
+| `mark` | one symbol shown before the deck name, from the device's symbol set (☾ ☼ ⌁ ❦ ☉ ♄ ☿ ✠ ✵ ☸ ☘ ⚙ …; the full list is `SYMBOLS` in `tools/mkfont.py`). Anything else shows as `?`. |
 | `order` | sorting on the home page; lower comes first (default 50). |
 | `week` | e.g. `2026-W51`, shown with the deck. |
 | `colophon` | a line shown on the deck's final page. |
@@ -376,7 +376,7 @@ library, make the "hours of content" target.
 id: lights
 subtitle: will-o'-the-wisps, ghost lights and earthquake glows
 style: manuscript
-mark: ✶
+mark: ✵
 
 Lights seen where no one should be.
 
