@@ -337,7 +337,9 @@ Mixing is welcome: a `manuscript` deck can switch one card to `terminal` for a t
   work best. Avoid busy colour photographs.
 - Use public-domain or openly licensed images: Wikimedia Commons, Project Gutenberg illustrations, the Internet
   Archive, the Library of Congress, the British Library Flickr set, NASA. Put the credit in `caption` or the
-  group's `source`. Give direct file URLs (`https://upload.wikimedia.org/…`), not page URLs.
+  group's `source`. Give direct file URLs (`https://upload.wikimedia.org/…`), not page URLs, or simply name a
+  Commons file: `image: commons:Rubens saturn.jpg` (the build looks up a suitable thumbnail). Options after `#`
+  (`crop`, `focus`, `contrast`) work with both.
 - Finding pictures (needs Python 3; or ask Claude in a session that has these tools):
   - `python3 tools/pdimg.py list "Article title" …` lists the free-licensed pictures used in English Wikipedia
     articles, with artist, date, licence and a ready-to-use URL; `pdimg.py sheet out.png "Article" …` makes a

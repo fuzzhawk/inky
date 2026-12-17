@@ -252,6 +252,41 @@ def wikimedia_candidates(url):
     return [f"{base}/thumb/{a}/{ab}/{name}/{w}px-{name}{ext}" for w in (960, 500)] + [url]
 
 
+def resolve_commons(ref):
+    """'commons:File name.jpg' -> a direct thumbnail URL on upload.wikimedia.org (960 px wide, or the original
+    when it is smaller), looked up once with the Wikipedia API and remembered in the download cache."""
+    import json as _json, time, urllib.parse, urllib.error
+    name = ref.split(":", 1)[1].strip()
+    if name.lower().startswith("file:"): name = name[5:]
+    name = name.replace("_", " ")
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "inky-deckc")
+    os.makedirs(cache, exist_ok=True)
+    memo_path = os.path.join(cache, "commons.json")
+    memo = _json.load(open(memo_path)) if os.path.exists(memo_path) else {}
+    if name in memo:
+        return memo[name]
+    q = urllib.parse.urlencode({"action": "query", "titles": "File:" + name, "prop": "imageinfo", "iiprop": "url|size",
+                                "iiurlwidth": 960, "format": "json", "formatversion": "2"})
+    for attempt in range(6):
+        try:
+            req = urllib.request.Request("https://en.wikipedia.org/w/api.php?" + q, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                d = _json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 5: raise
+            time.sleep(3 * 2 ** attempt)
+    page = d["query"]["pages"][0]
+    ii = (page.get("imageinfo") or [None])[0]
+    if not ii:
+        raise DeckError(f"no such file on Wikimedia Commons: {name}")
+    url = ii.get("thumburl") if ii.get("width", 0) > 960 else ii["url"]
+    url = (url or ii["url"]).split("?")[0].replace("://thumb.wikimedia.org/", "://upload.wikimedia.org/")
+    memo[name] = url
+    _json.dump(memo, open(memo_path, "w"), indent=0, ensure_ascii=False)
+    return url
+
+
 def fetch(url):
     """Download once into ~/.cache/inky-deckc (CI caches that folder). Polite: one request a second,
     and 429/503 answers are retried with backoff, as Wikimedia asks of bots."""
@@ -309,9 +344,9 @@ def convert_images(deck, srcdir, outdir, log):
                 except ValueError: raise DeckError(f"bad image option {part!r} in {key[0]}")
             if "crop" in opts and (len(opts["crop"]) != 4 or not 0 <= opts["crop"][0] < opts["crop"][2] <= 1 or not 0 <= opts["crop"][1] < opts["crop"][3] <= 1):
                 raise DeckError(f"crop needs four fractions left,top,right,bottom: {key[0]}")
-        if ref.startswith(("http://", "https://")):
+        if ref.startswith(("http://", "https://", "commons:")):
             try:
-                src = fetch(ref)
+                src = fetch(resolve_commons(ref) if ref.startswith("commons:") else ref)
             except Exception as e:      # one unreachable picture shouldn't sink the deck: the card shows without it
                 log(f"  WARNING: could not download {ref}: {e}")
                 failed.append(ref)
