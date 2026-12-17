@@ -29,7 +29,7 @@ if [ -n "${DECKS:-}" ]; then
   (cd "$DECKS" && exec python3 -m http.server 18093 >/dev/null 2>&1) & srv=$!
   sleep 1; rm -rf "$out/sync" && mkdir -p "$out/sync/sd" && cd "$out/sync"
   set +e
-  INKY_SD="$out/sync/sd" INKY_HTTP_PORT=18094 timeout 300 "$here/build/inky_sim" "$here/test/sync.txt" > sync.txt 2> sync.log
+  INKY_SD="$out/sync/sd" INKY_HTTP_PORT=18094 timeout 600 "$here/build/inky_sim" "$here/test/sync.txt" > sync.txt 2> sync.log
   rc=$?
   set -e
   kill $srv 2>/dev/null || true

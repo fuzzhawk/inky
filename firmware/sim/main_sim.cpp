@@ -40,6 +40,13 @@ int main(int argc, char** argv) {
       std::string b; ss >> b; RawInput r; r.kind = RawInput::BtnDown; r.btn = btnOf(b); r.t = t; simQueue(r);
       r.kind = RawInput::BtnUp; r.t = t + 60; simQueue(r); run(120);
     } else if (cmd == "wait") { int ms; ss >> ms; run(ms); }
+    else if (cmd == "realwait-until") {   // realwait-until MAX-MS LUA-EXPRESSION: real-time steps until the expression is true
+      int ms; ss >> ms; std::string code; std::getline(ss, code);
+      for (int i = 0; i < ms / 20; i++) {
+        rt::step(); std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (i % 25 == 0) { std::string r = vm::eval("return " + code); if (r.rfind("true", 0) == 0) break; }
+      }
+    }
     else if (cmd == "realwait") { int ms; ss >> ms; for (int i = 0; i < ms / 20; i++) { rt::step(); std::this_thread::sleep_for(std::chrono::milliseconds(20)); } }
     else if (cmd == "shot") { std::string f; ss >> f; run(30); simScreenshot(f.c_str()); printf("shot %s (t=%u ms)\n", f.c_str(), simNow()); }
     else if (cmd == "stats") printf("pushes full=%d partial=%d fast=%d gray=%d  t=%u ms  lua %zu KB (peak %zu)\n", g_simStats.pushes[0], g_simStats.pushes[1],

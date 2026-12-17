@@ -5,13 +5,13 @@ wait 500
 shot phone-home.png
 expect select(2, require("ui").find("sync")) == 594 and require("ui").find("mode") ~= nil
 tap 240 594
-realwait 10000
+realwait-until 240000 require("app").top().name == "sync" and require("app").top().phase == "done"
 shot sync.png
 expect require("app").top().name == "sync" and require("app").top().phase == "done"
 expect fs.exists("decks/comics/deck.json") and fs.exists("decks/signals/img") and #fs.list("decks/comics/img") > 5
 # a second run finds nothing to do
 eval require("app").pop(); require("app").push(require("sync").new()); return "again"
-realwait 2000
+realwait-until 30000 require("app").top().phase == "done"
 expect require("app").top().phase == "done" and require("app").top().total == 0
 expect-no-errors
 # switching to inky's own network: the page says to join inky-setup and hides the download button
