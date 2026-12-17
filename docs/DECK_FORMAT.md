@@ -338,6 +338,15 @@ Mixing is welcome: a `manuscript` deck can switch one card to `terminal` for a t
 - Use public-domain or openly licensed images: Wikimedia Commons, Project Gutenberg illustrations, the Internet
   Archive, the Library of Congress, the British Library Flickr set, NASA. Put the credit in `caption` or the
   group's `source`. Give direct file URLs (`https://upload.wikimedia.org/…`), not page URLs.
+- Finding pictures (needs Python 3; or ask Claude in a session that has these tools):
+  - `python3 tools/pdimg.py list "Article title" …` lists the free-licensed pictures used in English Wikipedia
+    articles, with artist, date, licence and a ready-to-use URL; `pdimg.py sheet out.png "Article" …` makes a
+    numbered contact sheet; `pdimg.py info "File:Name.jpg"` describes one file.
+  - `python3 tools/gutimg.py list BOOK_ID` lists the plates in an illustrated Project Gutenberg book with their
+    captions and artists (`gutimg.py search words` finds books). Gutenberg URLs are the most reliable to fetch.
+  - Wikimedia rate-limits bots. deckc asks for its standard 960 px and 500 px thumbnails before an original,
+    waits a second between downloads and backs off on 429. A picture that still can't be fetched is left out of
+    its card with a warning; the deck builds anyway. CI caches downloaded pictures between runs.
 - `refresh:` on a card: `auto` (default: fast partial refresh, with a full refresh every 12 pages), `full`
   (clean, with a black flash), `partial`, `fast` (quickest, ghosts more), `gray`. The first card of each group is
   shown with a full refresh automatically.
@@ -346,8 +355,8 @@ Mixing is welcome: a `manuscript` deck can switch one card to `terminal` for a t
 
 | thing | good length |
 |---|---|
-| group | 3–10 cards (warning above 12) |
-| deck | 6–15 groups; a weekly deck around 60–120 cards |
+| group | 3–10 cards for a feature; a story or myth 20–80 (warning above 120: split it into chapters) |
+| deck | 6–15 groups; a weekly deck around 60–120 cards; a mythology cycle can run to several hundred |
 | text card, first page | 60–120 words |
 | title | under 40 characters |
 | subtitle | under 100 characters |
@@ -417,7 +426,10 @@ A wandering fire, / Compact of unctuous vapour, which the night / Condenses, and
 
 ## 12. Checklist before saving
 
-- Every group has 3–10 cards and opens with a `title` card (or a striking image).
+- Every group opens with a `title` card (or a striking image). A feature group has 3–10 cards; a story or myth
+  told in full can run 20–80 (see `decks/norse` for a whole cycle: 19 stories, each leading into the next).
+- Quoted lines are exact: copy them from the public-domain translation (Gutenberg text) and name the translator.
+  Retold passages are in your own words and are not in quotation marks.
 - Facts, dates and names are real and checkable; sources are credited.
 - No filler phrases; every card earns the next one.
 - Images are direct URLs to public-domain or openly licensed files.

@@ -192,8 +192,8 @@ def parse(text, path):
         ids.add(st["id"])
         if not st["cards"]:
             warnings.append(f"group '{st['title']}' has no cards")
-        if len(st["cards"]) > 12:
-            warnings.append(f"group '{st['title']}' has {len(st['cards'])} cards (3-10 reads best)")
+        if len(st["cards"]) > 120:
+            warnings.append(f"group '{st['title']}' has {len(st['cards'])} cards (split long stories into chapters)")
     sysdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware", "lua", "sys")
     arts, plays, types = known_names(sysdir)
     for st in deck["stacks"]:
@@ -236,21 +236,58 @@ def strip_private(o):
     return o
 
 
+UA = "inky-deck-builder/1.0 (https://github.com/fuzzhawk/inky; public-domain illustrations for a personal e-reader)"
+_last_fetch = [0.0]
+
+
+def wikimedia_candidates(url):
+    """Wikimedia asks bots for standard thumbnail sizes rather than originals (it answers 429 otherwise).
+    For an original on upload.wikimedia.org, try the 960 px and 500 px thumbnails first; a thumbnail wider than
+    the original is refused at once, so small files fall through to the next size, and finally the original."""
+    m = re.match(r"(https://upload\.wikimedia\.org/wikipedia/(?:commons|en))/([0-9a-f])/([0-9a-f]{2})/([^/?#]+)$", url)
+    if not m:
+        return [url]
+    base, a, ab, name = m.groups()
+    ext = ".png" if name.lower().endswith((".svg", ".tif", ".tiff")) else ""
+    return [f"{base}/thumb/{a}/{ab}/{name}/{w}px-{name}{ext}" for w in (960, 500)] + [url]
+
+
 def fetch(url):
+    """Download once into ~/.cache/inky-deckc (CI caches that folder). Polite: one request a second,
+    and 429/503 answers are retried with backoff, as Wikimedia asks of bots."""
+    import time, urllib.error
+    url = url.replace("://thumb.wikimedia.org/", "://upload.wikimedia.org/")
     cache = os.path.join(os.path.expanduser("~"), ".cache", "inky-deckc")
     os.makedirs(cache, exist_ok=True)
     p = os.path.join(cache, hashlib.sha1(url.encode()).hexdigest()[:16] + os.path.splitext(url.split("?")[0])[1][:5])
-    if not os.path.exists(p):
-        req = urllib.request.Request(url, headers={"User-Agent": "inky-deckc/1 (e-ink deck builder)"})
-        with urllib.request.urlopen(req, timeout=60) as r, open(p + ".part", "wb") as f:
-            f.write(r.read())
-        os.replace(p + ".part", p)
-    return p
+    if os.path.exists(p):
+        return p
+    last = None
+    for cand in wikimedia_candidates(url):
+        for attempt in range(6):
+            wait = 1.0 - (time.time() - _last_fetch[0])
+            if wait > 0: time.sleep(wait)
+            _last_fetch[0] = time.time()
+            try:
+                req = urllib.request.Request(cand, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req, timeout=90) as r, open(p + ".part", "wb") as f:
+                    f.write(r.read())
+                os.replace(p + ".part", p)
+                return p
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code not in (429, 500, 502, 503, 504): break      # e.g. thumbnail wider than the original: next size
+                ra = e.headers.get("Retry-After") if e.headers else None
+                time.sleep(min(60, float(ra) if ra and ra.isdigit() else 3 * 2 ** attempt))
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                last = e
+                time.sleep(3 * 2 ** attempt)
+    raise last
 
 
 def convert_images(deck, srcdir, outdir, log):
     os.makedirs(os.path.join(outdir, "img"), exist_ok=True)
-    done = {}
+    done, failed = {}, []
 
     def conv(ref, gray, w, h, fit):
         if not ref or ref.endswith(".ib") and not ref.startswith("http"):
@@ -272,7 +309,16 @@ def convert_images(deck, srcdir, outdir, log):
                 except ValueError: raise DeckError(f"bad image option {part!r} in {key[0]}")
             if "crop" in opts and (len(opts["crop"]) != 4 or not 0 <= opts["crop"][0] < opts["crop"][2] <= 1 or not 0 <= opts["crop"][1] < opts["crop"][3] <= 1):
                 raise DeckError(f"crop needs four fractions left,top,right,bottom: {key[0]}")
-        src = fetch(ref) if ref.startswith(("http://", "https://")) else os.path.join(srcdir, ref)
+        if ref.startswith(("http://", "https://")):
+            try:
+                src = fetch(ref)
+            except Exception as e:      # one unreachable picture shouldn't sink the deck: the card shows without it
+                log(f"  WARNING: could not download {ref}: {e}")
+                failed.append(ref)
+                done[key] = None
+                return None
+        else:
+            src = os.path.join(srcdir, ref)
         if not os.path.exists(src):
             raise DeckError(f"image not found: {ref}")
         base = re.sub(r"[^a-zA-Z0-9]+", "-", os.path.splitext(os.path.basename(ref.split("?")[0]))[0])[:40]
@@ -296,6 +342,10 @@ def convert_images(deck, srcdir, outdir, log):
                     n = len(c.get("panels", []))
                     pw, ph = (412, 560) if n <= 1 else (412, 280) if n <= 3 else (204, 200)
                     p["image"] = conv(p["image"], bool(p.get("gray") or gray), pw, ph, p.get("fit", "cover"))
+                    if p["image"] is None: del p["image"]
+            if "image" in c and c["image"] is None: del c["image"]
+    if failed:
+        log(f"  WARNING: {len(failed)} picture(s) could not be downloaded; those cards show without them")
 
 
 def build(path, out, check=False, log=print):
