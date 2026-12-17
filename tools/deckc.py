@@ -6,7 +6,7 @@ Writes OUTDIR/<id>/deck.json plus converted images (OUTDIR/<id>/img/*.ib) and co
 Images may be local paths (relative to the .md file) or http(s) URLs (downloaded once into ~/.cache/inky-deckc).
 --check only parses and reports problems.
 """
-import argparse, hashlib, json, os, re, shutil, sys, urllib.request
+import argparse, hashlib, json, os, re, shutil, struct, sys, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -383,9 +383,22 @@ def convert_images(deck, srcdir, outdir, log):
         log(f"  WARNING: {len(failed)} picture(s) could not be downloaded; those cards show without them")
 
 
+def symbol_glyphs(sysdir):
+    """Code points the firmware's symbols font actually contains (characters the source TTF lacks are skipped)."""
+    try:
+        d = open(os.path.join(sysdir, "fonts", "symbols.ifnt"), "rb").read()
+        n = struct.unpack("<H", d[8:10])[0]
+        return {struct.unpack("<I", d[12 + i * 16:16 + i * 16])[0] for i in range(n)}
+    except (OSError, struct.error):
+        return None
+
+
 def build(path, out, check=False, log=print):
     text = open(path, encoding="utf-8").read()
     deck, warnings = parse(text, path)
+    glyphs = symbol_glyphs(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware", "lua", "sys"))
+    if glyphs and deck.get("mark") and any(ord(c) not in glyphs for c in deck["mark"]):
+        warnings.append(f"mark {deck['mark']!r} is not in the device's symbols font: it will show as '?'")
     did = deck.get("id") or re.sub(r"\.deck\.md$|\.md$", "", os.path.basename(path))
     deck["id"] = did
     for w in warnings: log(f"  warning: {w}")
