@@ -195,6 +195,11 @@ static const Glyph* glyphFor(const Font& f, uint32_t cp, const Font** owner = nu
   // Latin Extended-A letters a font lacks: the plain letter is better than '?' (Ōsaka -> Osaka)
   static const char kBase[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
   if (cp >= 0x100 && cp < 0x180) { g = f.find((uint8_t)kBase[cp - 0x100]); if (g) return g; }
+  // Latin Extended Additional (dot-below letters of transliterated Sanskrit, Arabic, Vietnamese): the plain letter
+  if (cp >= 0x1E00 && cp < 0x1F00) {
+    static const char kAdd[] = "AaBbBbBbCcDdDdDdDdDdEeEeEeEeEeFfGgHhHhHhHhHhIiIiKkKkKkLlLlLlLlMmMmMmNnNnNnNnOoOoOoOoPpPpRrRrRrRrSsSsSsSsSsTtTtTtTtUuUuUuUuUuVvVvWwWwWwWwWwXxXxYyZzZzZzhtwyas";
+    if (cp - 0x1E00 < sizeof(kAdd) - 1) { g = f.find((uint8_t)kAdd[cp - 0x1E00]); if (g) return g; }
+  }
   if ((cp >= 0x2BB && cp <= 0x2BF) || cp == 0x2032) return f.find('\''); if (cp == 0x2033) return f.find('"');
   if (cp == 0x2018 || cp == 0x2019) return f.find('\''); if (cp == 0x201C || cp == 0x201D) return f.find('"');
   if (cp == 0x2013 || cp == 0x2014) return f.find('-'); if (cp == 0xA0) return f.find(' ');
