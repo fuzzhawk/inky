@@ -334,7 +334,8 @@ def convert_images(deck, srcdir, outdir, log):
             return ref
         key = (ref, gray, w, h, fit)
         if key in done: return done[key]
-        # options after '#': crop=l,t,r,b (fractions of the picture), focus=x,y (what 'cover' keeps), contrast=1.2
+        # options after '#': crop=l,t,r,b (fractions of the picture), focus=x,y (what 'cover' keeps), contrast=1.2,
+        # levels=1 (stretch tones, clipping 1 % at each end), gamma=0.7 (below 1 lightens mid-tones)
         opts = {}
         if "#" in ref:
             ref, frag = ref.split("#", 1)
@@ -359,7 +360,8 @@ def convert_images(deck, srcdir, outdir, log):
         base = re.sub(r"[^a-zA-Z0-9]+", "-", os.path.splitext(os.path.basename(ref.split("?")[0]))[0])[:40]
         name = f"img/{base}-{hashlib.sha1(repr(key).encode()).hexdigest()[:6]}.ib"
         size, n = inkimg.convert(src, os.path.join(outdir, name), w, h, 2 if gray else 1, fit,
-                                 opts.get("contrast", [1.0])[0], opts.get("crop"), opts.get("focus"))
+                                 opts.get("contrast", [1.0])[0], opts.get("crop"), opts.get("focus"),
+                                 opts.get("levels", [None])[0], opts.get("gamma", [None])[0])
         log(f"  {ref} -> {name} ({size[0]}x{size[1]}, {'gray' if gray else '1-bit'}, {n // 1024} KB)")
         done[key] = name
         return name

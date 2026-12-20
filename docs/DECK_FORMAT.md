@@ -339,7 +339,8 @@ Mixing is welcome: a `manuscript` deck can switch one card to `terminal` for a t
   Archive, the Library of Congress, the British Library Flickr set, NASA. Put the credit in `caption` or the
   group's `source`. Give direct file URLs (`https://upload.wikimedia.org/…`), not page URLs, or simply name a
   Commons file: `image: commons:Rubens saturn.jpg` (the build looks up a suitable thumbnail). Options after `#`
-  (`crop`, `focus`, `contrast`) work with both.
+  (`crop`, `focus`, `contrast`, `levels`, `gamma`) work with both: `levels=1` stretches the tones (clipping 1 % at
+  each end) and `gamma=0.7` lightens the mid-tones, which rescues dark paintings that would dither to mud.
 - Finding pictures (needs Python 3; or ask Claude in a session that has these tools):
   - `python3 tools/pdimg.py list "Article title" …` lists the free-licensed pictures used in English Wikipedia
     articles, with artist, date, licence and a ready-to-use URL; `pdimg.py sheet out.png "Article" …` makes a

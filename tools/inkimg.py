@@ -69,11 +69,17 @@ def encode(im, bpp=1):
     return b"IMG1" + struct.pack("<HHBBH", w, h, bpp, 0, 0) + data
 
 
-def convert(src, dst, w=480, h=800, bpp=1, fit="contain", contrast=1.0, crop=None, focus=None):
+def convert(src, dst, w=480, h=800, bpp=1, fit="contain", contrast=1.0, crop=None, focus=None, levels=None, gamma=None):
     im = Image.open(src)
     if im.mode in ("RGBA", "LA", "P"):
         im = im.convert("RGBA"); bg = Image.new("RGBA", im.size, (255, 255, 255, 255)); im = Image.alpha_composite(bg, im)
     im = fit_image(im, w, h, fit, crop, focus)
+    if levels:      # stretch tones so the darkest/lightest `levels` % become black/white
+        from PIL import ImageOps
+        im = ImageOps.autocontrast(im.convert("RGB"), cutoff=levels)
+    if gamma and gamma != 1.0:      # below 1 lightens the mid-tones (dark paintings dither to mud otherwise)
+        lut = [round(255 * (i / 255) ** gamma) for i in range(256)]
+        im = im.convert("RGB").point(lut * 3)
     if contrast != 1.0:
         im = ImageEnhance.Contrast(im).enhance(contrast)
     blob = encode(im, bpp)
