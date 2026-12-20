@@ -267,14 +267,21 @@ def resolve_commons(ref):
         return memo[name]
     q = urllib.parse.urlencode({"action": "query", "titles": "File:" + name, "prop": "imageinfo", "iiprop": "url|size",
                                 "iiurlwidth": 960, "format": "json", "formatversion": "2"})
-    for attempt in range(6):
+    for attempt in range(3):
         try:
             req = urllib.request.Request("https://en.wikipedia.org/w/api.php?" + q, headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=60) as r:
                 d = _json.load(r)
             break
         except urllib.error.HTTPError as e:
-            if e.code not in (429, 500, 502, 503, 504) or attempt == 5: raise
+            if e.code not in (429, 500, 502, 503, 504): raise
+            if attempt == 2:
+                # The API is rate-limiting us: Commons file paths are fixed (md5 of the name), so go straight to
+                # upload.wikimedia.org, whose thumbnails fetch() tries first. Not remembered: the API may answer later.
+                import hashlib as _h
+                fn = name.replace(" ", "_")
+                h = _h.md5(fn.encode("utf-8")).hexdigest()
+                return f"https://upload.wikimedia.org/wikipedia/commons/{h[0]}/{h[:2]}/{urllib.parse.quote(fn)}"
             time.sleep(3 * 2 ** attempt)
     page = d["query"]["pages"][0]
     ii = (page.get("imageinfo") or [None])[0]

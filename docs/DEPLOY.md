@@ -2,7 +2,7 @@
 
 Everything is built by GitHub Actions and served from **https://fuzzhawk.github.io/inky/**. You need Chrome on the Mac and the Android app, and nothing else.
 
-> **Status:** v2 runs in the simulator, and CI tests every deck and game there. **It has not yet run on the X4 Pro.** The hardware layer is the same one gen 1 used on the device, but the Lua runtime, fonts and decks are new. Expect a round of fixes after the first boot.
+> **Status:** v2 runs on the X4 Pro: flashing, the phone link over inky's own Wi-Fi, deck sync and the deck viewer have all been used on the device. CI still tests every deck and game in the simulator before publishing.
 
 ## 1. Flash
 
@@ -77,7 +77,7 @@ CI also rebuilds every Monday morning, which picks up any picture whose source c
 
 ### How much reading is there?
 
-The six starter decks have about 245 screen pages, roughly 3–5 hours of reading, plus the games and oracles, which you can come back to again and again. Each new deck of 6–10 groups adds about 30–45 minutes. For "many hours a week", plan on 3–5 new decks a week, plus books in the Library.
+The six starter decks have about 245 screen pages, roughly 3–5 hours of reading, plus the games and oracles. The long decks added since (mythology, the modern history decks, the occult figures) run from about 120 to over 400 cards each, 2–6 hours apiece. A 6–10 group deck adds 30–45 minutes.
 
 ## 6. When something goes wrong
 
@@ -100,5 +100,5 @@ The six starter decks have about 245 screen pages, roughly 3–5 hours of readin
   - DejaVu (UI and symbols): the Bitstream Vera / DejaVu free licence.
   - The TTFs are in `tools/fonts/`.
 - **X4 Pro display setup:** from the FreeInk SDK (MIT).
-- **Deck pictures:** public-domain works from Project Gutenberg and Wikimedia Commons. Each deck lists its sources in its cards.
+- **Deck pictures:** public-domain works from Project Gutenberg, Wikimedia Commons and museum open-access collections, plus a few freely licensed (CC BY / CC BY-SA) photographs, each credited with its author and licence in its caption or in its group's source line.
 - **Quoted texts:** public domain. Each is credited on its card.
