@@ -15,7 +15,7 @@ It is frank about drugs, sex and madness. Some of these people were damaged for 
 
 ## Acid Test
 id: acidtest
-source: Ken Kesey, the Merry Pranksters, Owsley Stanley and the Grateful Dead, 1959–2011, after the Wikipedia articles on Ken Kesey, the Merry Pranksters, the Acid Tests and Owsley Stanley, Tom Wolfe's The Electric Kool-Aid Acid Test (1968) and the memoirs they cite, paraphrased.
+source: Ken Kesey, the Merry Pranksters, Owsley Stanley and the Grateful Dead, 1959–2011, after the Wikipedia articles on Ken Kesey, the Merry Pranksters, the Acid Tests and Owsley Stanley, Tom Wolfe's The Electric Kool-Aid Acid Test (1968) and the memoirs they cite, paraphrased. Title photo: Rcarlberg, CC BY-SA 4.0.
 
 ### title
 kicker: California, 1959–1972
@@ -534,7 +534,7 @@ IT ran until 1973, when it was convicted for printing contact ads for gay men. T
 
 ## Communes
 id: communes
-source: Wikipedia: Kommune 1; Dieter Kunzelmann; Fritz Teufel; Uschi Obermaier; Amon Düül; Amon Düül II.
+source: Wikipedia: Kommune 1; Dieter Kunzelmann; Fritz Teufel; Uschi Obermaier; Amon Düül; Amon Düül II. Title photo: Ludwig Binder, Haus der Geschichte, CC BY-SA 2.0.
 
 ### title
 kicker: West Berlin and Munich · 1967–1975
@@ -730,7 +730,7 @@ And from the mess of the Munich commune came the first real German rock music �
 
 ## Can
 id: can
-source: Wikipedia: Can (band); Holger Czukay; Irmin Schmidt; Jaki Liebezeit; Malcolm Mooney; Damo Suzuki; Tago Mago.
+source: Wikipedia: Can (band); Holger Czukay; Irmin Schmidt; Jaki Liebezeit; Malcolm Mooney; Damo Suzuki; Tago Mago. Title photo: Heinrich Klaffs, CC BY-SA 2.0.
 
 ### title
 kicker: Cologne · 1968–2024
@@ -912,7 +912,7 @@ They had taken Stockhausen's tape razor, a jazzman's boredom and a busker's scre
 
 ## Cosmic Couriers
 id: couriers
-source: Wikipedia: Zodiak Free Arts Lab; Tangerine Dream; Klaus Schulze; Ash Ra Tempel; Rolf-Ulrich Kaiser; Seven Up (album).
+source: Wikipedia: Zodiak Free Arts Lab; Tangerine Dream; Klaus Schulze; Ash Ra Tempel; Rolf-Ulrich Kaiser; Seven Up (album). Title photo: Ralf Roletschek, GFDL.
 
 ### title
 kicker: West Berlin, Cologne and Bern · 1968–1975
@@ -1264,7 +1264,7 @@ What came out was the beat of the next half-century: synth-pop, hip-hop, techno,
 
 ## Space Ritual
 id: spaceritual
-source: Wikipedia: Hawkwind; Space Ritual; Daevid Allen; Gong (band); Magma (band).
+source: Wikipedia: Hawkwind; Space Ritual; Daevid Allen; Gong (band); Magma (band). Title photo: David W. Lawrence, CC BY-SA 4.0.
 
 ### title
 kicker: London, Paris and the Planet Gong · 1969–2015
