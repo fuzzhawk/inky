@@ -319,6 +319,7 @@ def fetch(url):
             except urllib.error.HTTPError as e:
                 last = e
                 if e.code not in (429, 500, 502, 503, 504): break      # e.g. thumbnail wider than the original: next size
+                if "robot policy" in str(e.reason) or "w.wiki/GHai" in str(e.reason): break  # refused size, not a busy server
                 ra = e.headers.get("Retry-After") if e.headers else None
                 time.sleep(min(60, float(ra) if ra and ra.isdigit() else 3 * 2 ** attempt))
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
