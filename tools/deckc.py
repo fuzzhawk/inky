@@ -437,7 +437,10 @@ def build(path, out, check=False, log=print):
 
 
 def write_index(out):
-    """index.json for the phone app's deck sync: every deck folder under out, with its files and sizes"""
+    """The deck feed for sync, for every deck folder under out:
+    index.json  every deck with its files and sizes (the phone app reads this)
+    feed.json   the same without the file lists, small enough for inky to read on its own
+    ID/files.json  one deck's file list, which inky fetches only for decks it needs"""
     decks = []
     for did in sorted(os.listdir(out)):
         d = os.path.join(out, did)
@@ -447,15 +450,24 @@ def write_index(out):
         for root, _, fns in sorted(os.walk(d)):
             for fn in sorted(fns):
                 rel = os.path.relpath(os.path.join(root, fn), d).replace(os.sep, "/")
+                if rel == "files.json": continue
                 files.append({"path": rel, "size": os.path.getsize(os.path.join(root, fn))})
         files.sort(key=lambda f: f["path"] == "deck.json")   # deck.json last: a half-synced deck never looks complete
         cards = sum(len(s.get("cards", [])) for s in meta.get("stacks", []))
         decks.append({"id": did, "title": meta.get("title", did), "subtitle": meta.get("subtitle", ""), "build": meta.get("build", ""),
                       "week": meta.get("week", ""), "groups": len(meta.get("stacks", [])), "cards": cards,
                       "bytes": sum(f["size"] for f in files), "files": files})
+    compact = {"ensure_ascii": False, "separators": (",", ":")}
+    for d in decks:
+        with open(os.path.join(out, d["id"], "files.json"), "w", encoding="utf-8") as f:
+            json.dump({"id": d["id"], "build": d["build"], "files": d["files"]}, f, **compact)
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
-        json.dump({"format": 1, "decks": decks}, f, ensure_ascii=False, indent=1)
-    print(f"index: {len(decks)} decks -> {os.path.join(out, 'index.json')}")
+        json.dump({"format": 1, "decks": decks}, f, **compact)
+    lite = [{k: v for k, v in d.items() if k != "files"} | {"nfiles": len(d["files"])} for d in decks]
+    with open(os.path.join(out, "feed.json"), "w", encoding="utf-8") as f:
+        json.dump({"format": 2, "decks": lite}, f, **compact)
+    print(f"index: {len(decks)} decks -> {os.path.join(out, 'index.json')} "
+          f"({os.path.getsize(os.path.join(out, 'index.json')) // 1024} KB; feed.json {os.path.getsize(os.path.join(out, 'feed.json')) // 1024} KB)")
 
 
 if __name__ == "__main__":

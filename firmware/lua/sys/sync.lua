@@ -7,6 +7,15 @@ M.DEFAULT_FEED = "https://fuzzhawk.github.io/inky/decks/index.json"
 
 local function feedUrl() return sys.get("feed_url", M.DEFAULT_FEED) end
 local function base(url) return (url:gsub("[^/]*$", "")) end
+-- a deck's files with deck.json last, so a half-synced deck never looks complete
+local function orderFiles(list)
+  local files = {}
+  for _, f in ipairs(list) do
+    if type(f.path) == "string" and f.path ~= "deck.json" and not f.path:find("..", 1, true) then files[#files + 1] = f end
+  end
+  files[#files + 1] = {path = "deck.json"}
+  return files
+end
 local function localBuild(id)
   local d = decks.readJson("decks/" .. id .. "/deck.json")
   return d and d.build
@@ -33,7 +42,11 @@ function M.new()
         app.redraw("partial") return nil
       end
       local url = feedUrl(); say("reading the feed " .. url)
-      local body, code = net.get(url .. "?t=" .. sys.time(), 256 * 1024)
+      -- feed.json beside index.json lists the decks without their files (index.json outgrew what inky can hold);
+      -- each deck's files then come from ID/files.json. A feed without feed.json is read whole, as before.
+      local body, code
+      if url:match("index%.json$") then body, code = net.get(base(url) .. "feed.json?t=" .. sys.time(), 256 * 1024) end
+      if not body or code ~= 200 then body, code = net.get(url .. "?t=" .. sys.time(), 2 * 1024 * 1024) end
       if not body or code ~= 200 then
         self.phase = "failed"; say("couldn't load the feed (" .. tostring(code) .. ")", "error") app.redraw("partial") return nil
       end
@@ -44,11 +57,10 @@ function M.new()
       self.base = base(url); self.queue = {}
       for _, d in ipairs(feed.decks) do
         if type(d.id) == "string" and d.id:match("^[%w_%-]+$") and d.build ~= localBuild(d.id) then
-          local files = {}
-          for _, f in ipairs(d.files or {}) do if f.path ~= "deck.json" then files[#files + 1] = f end end
-          files[#files + 1] = {path = "deck.json"}
-          self.queue[#self.queue + 1] = {deck = d, files = files, i = 0}
-          self.total = self.total + #files
+          local q = {deck = d, i = 0}
+          if type(d.files) == "table" then q.files = orderFiles(d.files); self.total = self.total + #q.files
+          else self.total = self.total + (tonumber(d.nfiles) or 1) end
+          self.queue[#self.queue + 1] = q
         end
       end
       if #self.queue == 0 then self.phase = "done"; say("all decks are up to date") app.redraw("partial") return nil end
@@ -63,6 +75,21 @@ function M.new()
         decks.list(true); app.redraw("partial") return nil
       end
       local id = q.deck.id
+      if not q.files then   -- this deck's file list first, one step of its own
+        local body, code
+        for try = 1, 3 do
+          body, code = net.get(self.base .. id .. "/files.json?t=" .. sys.time(), 256 * 1024)
+          if body and code == 200 then break end
+        end
+        local ok, list = pcall(json.decode, body or "")
+        if not body or code ~= 200 or not ok or type(list) ~= "table" or type(list.files) ~= "table" then
+          self.phase = "failed"; say("couldn't read the file list of " .. id .. " (" .. tostring(code) .. ")", "error")
+          app.redraw("partial") return nil
+        end
+        q.files = orderFiles(list.files)
+        self.total = self.total + #q.files - (tonumber(q.deck.nfiles) or 1)
+        return 20
+      end
       if q.i == 0 then fs.remove("decks/" .. id, true); say((q.deck.title or id) .. "…") end
       q.i = q.i + 1
       local f = q.files[q.i]
