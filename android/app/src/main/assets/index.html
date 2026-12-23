@@ -415,12 +415,13 @@ async function delBook(name, dir) { if (!confirm(`Delete "${name}" from inky?`))
 // ---------------- updates (docs/UPDATES.md) ----------------
 const DEFAULT_UPDATES = "https://fuzzhawk.github.io/inky/update/manifest.json";
 let updStatus = null;
+const OLD_FW = "inky's firmware is older than 3.0, so it can't take updates over Wi-Fi yet. Flash firmware 3 once over USB from the inky site (Settings > About on inky shows the version).";
 async function loadUpdState() {
   try {
     const s = updStatus = await getJson("/api/update"), f = s.firmware, y = s.system;
     $("updState").textContent = `Firmware ${f.version} r${f.seq} (${f.variant})${f.trial_boots >= 0 ? " · on trial" : ""} · system ${y.version} r${y.seq} ` +
       (y.source === "package" ? "(installed package)" : "(built in)") + (s.trial ? " · on trial" : "") + (s.overrides ? ` · ${s.overrides} override file(s)` : "") + (s.note ? " · " + s.note : "");
-  } catch (e) { $("updState").textContent = e.message; }
+  } catch (e) { updStatus = null; $("updState").textContent = /^HTTP 404/.test(e.message) ? OLD_FW : e.message; }
 }
 function updPlan(s, m) {   // same rule as inky's sys/update.lua
   const f = s.firmware, fw = m.firmware && m.firmware[f.variant];
@@ -434,6 +435,7 @@ async function checkUpdates() {
   const url = localStorage.updates || DEFAULT_UPDATES; $("updMsg").textContent = "Checking…";
   try {
     if (!updStatus) await loadUpdState();
+    if (!updStatus) { $("updMsg").textContent = $("updState").textContent; return; }
     const r = await call((id) => Native.http(id, "GET", url + "?t=" + Date.now(), "", ""));
     if (r.status !== 200) throw new Error(r.status === -1 ? "no internet on this phone right now" : "HTTP " + r.status);
     const m = JSON.parse(r.body), [kind, file, why] = updPlan(updStatus, m);
@@ -452,6 +454,7 @@ async function sendUpdate(local, name, sha) {
   const r = await call((id) => { progressFns[id] = (p) => { bar.firstElementChild.style.width = p + "%"; if (p >= 100) $("updMsg").textContent = "inky is checking it…"; }; Native.postFile(id, local, url, S.token, true); });
   bar.style.display = "none";
   let body = r.body; try { body = JSON.parse(r.body); } catch (e) { /* text */ }
+  if (r.status === 404) { $("updMsg").textContent = OLD_FW; return; }
   if (r.status !== 200) { $("updMsg").textContent = "inky refused it: " + ((body && body.error) || r.body); return; }
   await note(`installed ${name}`);
   if (zip) { $("updMsg").textContent = `Installed system ${body.version}; inky is starting it.`; setTimeout(loadUpdState, 4000); return; }
