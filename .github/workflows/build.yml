@@ -56,6 +56,11 @@ jobs:
           mkdir -p dist/update
           cp firmware/.pio/build/x4pro/firmware.bin dist/update/inky-app-x4pro.bin
           cp firmware/.pio/build/x4pro_8mb/firmware.bin dist/update/inky-app-x4pro_8mb.bin
+          # inky only installs images carrying its marker for its own board: fail here rather than on the device
+          for v in x4pro x4pro_8mb; do
+            grep -aq "INKY-FW1;variant=$v;api=" dist/update/inky-app-$v.bin || { echo "::error::no inky marker for $v in its app image"; exit 1; }
+            grep -aq "INKY-FW1;variant=$v;api=" dist/inky-$( [ $v = x4pro ] && echo x4pro-16mb || echo x4pro-8mb ).bin || { echo "::error::no inky marker in the $v flash image"; exit 1; }
+          done
           python3 tools/mksyspkg.py firmware/lua dist/update/inky-system-r${{ github.run_number }}.zip --seq ${{ github.run_number }} --build ${GITHUB_SHA::7}
           python3 tools/mkupdate.py dist/update --seq ${{ github.run_number }} --build ${GITHUB_SHA::7} --native "$INKY_NATIVE" --notes "$(git log -1 --format=%s)"
       - uses: actions/upload-artifact@v4
