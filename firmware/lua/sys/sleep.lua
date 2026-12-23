@@ -1,13 +1,15 @@
 -- sleep: the picture left on the screen while inky sleeps (e-paper keeps it without power)
 local ui, art = require("ui"), require("art")
 local M = {}
--- an Arcade game can claim the sleep screen (decks/arcade/play/core.lua K.setSleep)
+-- an Arcade game can claim the sleep screen (decks/arcade/play/core.lua K.setSleep). Each game is its own deck,
+-- decks/arcade-<game>/; older builds kept them all in decks/arcade/play/.
 local function arcade()
   local s = fs.read("state/arcade/sleep.json")
   if not s then return false end
   local ok, v = pcall(json.decode, s)
   if not ok or type(v) ~= "table" or type(v.game) ~= "string" or not v.game:match("^[%w_]+$") then return false end
-  local path = "decks/arcade/play/" .. v.game .. ".lua"
+  local path = "decks/arcade-" .. v.game .. "/play/" .. v.game .. ".lua"
+  if not fs.exists(path) then path = "decks/arcade/play/" .. v.game .. ".lua" end
   if not fs.exists(path) then return false end
   local ok2, R = pcall(dofile, path)
   if not ok2 or type(R) ~= "table" or type(R.sleepDraw) ~= "function" then log.warn("sleep art: " .. tostring(R)); return false end

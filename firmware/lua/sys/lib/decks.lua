@@ -21,11 +21,13 @@ local index, known
 local function summarise(d)
   local groups, cards, sids = 0, 0, {}
   for si, st in ipairs(d.stacks or {}) do groups = groups + 1; cards = cards + #(st.cards or {}); sids[#sids + 1] = st.id or ("s" .. si) end
-  return { title = d.title, subtitle = d.subtitle, style = d.style, mark = d.mark, order = d.order, week = d.week, shelf = d.shelf,
+  return { title = d.title, subtitle = d.subtitle, style = d.style, mark = d.mark, short = d.short, hidden = d.hidden, order = d.order, week = d.week, shelf = d.shelf,
     description = d.description, build = d.build, groups = groups, cards = cards, sids = sids }
 end
-function decks.list(refresh)
-  if index and not refresh then return index end
+-- Decks marked `hidden: true` (libraries that other decks load from, like arcade) are left out unless `all`.
+local function visible(list) local o = {} for _, d in ipairs(list) do if not d.hidden then o[#o + 1] = d end end return o end
+function decks.list(refresh, all)
+  if index and not refresh then return all and index or visible(index) end
   if not known then known = readJson(INDEX_FILE); if type(known) ~= "table" then known = {} end end
   local t0, dirty, seen, parsed = sys.millis(), false, {}, 0
   index = {}
@@ -51,7 +53,8 @@ function decks.list(refresh)
         if m then
           index[#index + 1] = { id = e.name, dir = dir, title = m.title or e.name, subtitle = m.subtitle,
             style = m.style or "classic", mark = m.mark, order = m.order or 50, groups = m.groups or 0, cards = m.cards or 0,
-            sids = m.sids or {}, week = m.week, shelf = m.shelf, factory = e.factory, description = m.description }
+            sids = m.sids or {}, week = m.week, shelf = m.shelf, factory = e.factory, description = m.description,
+            short = m.short, hidden = m.hidden == true }
         end
       end
     end
@@ -60,7 +63,7 @@ function decks.list(refresh)
   if dirty then decks.writeJson(INDEX_FILE, known) end
   if parsed > 0 then log.info("decks: indexed " .. parsed .. " deck(s) from deck.json in " .. (sys.millis() - t0) .. " ms") end
   table.sort(index, function(a, b) if a.order ~= b.order then return a.order < b.order end return a.title < b.title end)
-  return index
+  return all and index or visible(index)
 end
 
 -- shelves: sys/data/shelves.json (an SD copy overrides it) groups decks by their `shelf:` field, or else by the
@@ -104,6 +107,22 @@ function decks.touch(id)
   local ids = {id}
   for _, x in ipairs(decks.recent()) do if x ~= id and #ids < 10 then ids[#ids + 1] = x end end
   decks.writeJson("state/recent.json", {ids = ids})
+end
+
+-- a card's saved state (game positions, oracle draws): state/cards/<deck id>.json, keyed by card id.
+-- The Arcade used to be one deck: a game deck (arcade-<game>) with nothing saved yet takes its cards' state from
+-- the old arcade deck's file, so games carry on where they were.
+function decks.cardState(id)
+  local t = readJson("state/cards/" .. id .. ".json")
+  if type(t) == "table" then return t end
+  t = {}
+  local game = id:match("^arcade%-([%w_]+)$")
+  local old = game and readJson("state/cards/arcade.json")
+  if type(old) == "table" then
+    for k, v in pairs(old) do if k:sub(1, #game + 1) == game .. "." then t[k] = v end end
+    if next(t) then decks.writeJson("state/cards/" .. id .. ".json", t); log.info("arcade: " .. game .. " picks up its saved game") end
+  end
+  return t
 end
 
 function decks.load(info)

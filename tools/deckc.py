@@ -432,7 +432,7 @@ def build(path, out, check=False, log=print):
     with open(os.path.join(outdir, "deck.json"), "w", encoding="utf-8") as f:
         json.dump(deck, f, ensure_ascii=False, separators=(",", ":"))
     # meta.json: what inky's home page needs, so it never has to decode every deck.json (some are ~200 KB)
-    meta = {k: deck[k] for k in ("title", "subtitle", "style", "mark", "order", "week", "shelf", "description", "build") if k in deck}
+    meta = {k: deck[k] for k in ("title", "subtitle", "style", "mark", "short", "order", "week", "shelf", "hidden", "description", "build") if k in deck}
     meta["groups"] = len(deck["stacks"]); meta["cards"] = sum(len(s["cards"]) for s in deck["stacks"])
     meta["sids"] = [s.get("id") or f"s{i + 1}" for i, s in enumerate(deck["stacks"])]
     with open(os.path.join(outdir, "meta.json"), "w", encoding="utf-8") as f:
@@ -461,7 +461,7 @@ def write_index(out):
         files.sort(key=lambda f: f["path"] == "deck.json")   # deck.json last: a half-synced deck never looks complete
         cards = sum(len(s.get("cards", [])) for s in meta.get("stacks", []))
         decks.append({"id": did, "title": meta.get("title", did), "subtitle": meta.get("subtitle", ""), "build": meta.get("build", ""),
-                      "week": meta.get("week", ""), "groups": len(meta.get("stacks", [])), "cards": cards,
+                      "week": meta.get("week", ""), "hidden": bool(meta.get("hidden")), "groups": len(meta.get("stacks", [])), "cards": cards,
                       "bytes": sum(f["size"] for f in files), "files": files})
     compact = {"ensure_ascii": False, "separators": (",", ":")}
     for d in decks:

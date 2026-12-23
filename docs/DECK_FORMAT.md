@@ -126,6 +126,8 @@ Rules:
 | `mark` | one symbol shown before the deck name, from the device's symbol set (☾ ☼ ⌁ ❦ ☉ ♄ ☿ ✠ ✵ ☸ ☘ ⚙ …; the full list is `SYMBOLS` in `tools/mkfont.py`). Anything else shows as `?`. |
 | `order` | sorting on the home page; lower comes first (default 50). |
 | `week` | e.g. `2026-W51`, shown with the deck. |
+| `short` | a short name (up to 9 letters) for tight spaces, such as the cyberdeck home's PROGRAMS grid. |
+| `hidden` | `true` for a library deck that other decks load scripts or pictures from: it syncs, but no screen lists it. |
 | `shelf` | which shelf of the deck browser the deck goes on (a name from `firmware/lua/sys/data/shelves.json`, e.g. `Mythology`). Without it, the shelf is chosen from the start of `week` (`mythology…`, `after dark`, `grimoire`, `issue…`); anything else goes on *More*. |
 | `colophon` | a line shown on the deck's final page. |
 
@@ -288,10 +290,10 @@ Built-in scripts: `lightsout` (size), `slider` (size), `mines` (mines), `life`, 
 (minutes, dim). A deck can ship its own in `play/<name>.lua` (`src: play/<name>.lua`); see `docs/LUA_API.md`.
 Design for one refresh a second: turn-based puzzles, slow cellular automata, a step per tap.
 
-**The Arcade** (`decks/arcade`, on the Games shelf) is the worked example of a games deck: twenty games and toys,
-each a group of a how-to card and a `script` card. Its parts are `head.md` plus one `gNN-<id>.md` per game;
-build the deck with `cat head.md g*.md > arcade.deck.md`. Shared code lives in the deck's `play/` folder, which
-`deckc` ships whole:
+**The Arcade** (on the Games shelf) is the worked example of games decks: twenty games and toys, each a deck of
+its own (`decks/arcade-<game>/`) with one group: a how-to card and a `script` card running `play/<game>.lua`.
+What they share lives in the hidden library deck `decks/arcade` (`hidden: true`, so no screen lists it, but it
+syncs like any deck). Every game loads it with `dofile("decks/arcade/play/core.lua")`:
 
 - `play/core.lua`: the engine. `K.game{...}` turns a table of callbacks (`enter`, `draw`, `input`, `live`,
   `tick`, `icons`, `onIcon`, `sleepDraw`) into a full-screen script card with a title bar and icons. It also
@@ -305,7 +307,7 @@ build the deck with `cat head.md g*.md > arcade.deck.md`. Shared code lives in t
   east only; the engine mirrors and scales them on the device.
 
 **Sleep screen.** A game can leave a picture on the sleep screen: `K.setSleep("moss", data)` writes
-`state/arcade/sleep.json`, and when inky goes to sleep `sys/sleep.lua` runs `decks/arcade/play/moss.lua`'s
+`state/arcade/sleep.json`, and when inky goes to sleep `sys/sleep.lua` runs `decks/arcade-moss/play/moss.lua`'s
 `sleepDraw(data)` (6-second budget; any error falls back to the normal sleep screen). `K.setSleep(nil)`
 gives the screen back. Orbit Garden, Moss, Ghost Ink and Pocket Creature use it. Pocket Creature also uses
 each sleep as a turn of its life.

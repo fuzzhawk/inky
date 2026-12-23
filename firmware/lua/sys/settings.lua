@@ -12,6 +12,8 @@ local rows = {
 local actions = {
   {"Phone link (Wi-Fi)", function() app.push(require("phone").new()) end},
   {"Software update", function() app.push(require("update").new()) end},
+  {function() return "Home style: " .. (sys.get("skin", "cyber") == "classic" and "classic" or "cyberdeck") end,
+   function() sys.set("skin", sys.get("skin", "cyber") == "classic" and "cyber" or "classic"); sys.reload() end},
   {"Log", function() app.push(require("logview").new()) end},
   {"About this device", function() app.push(M.about()) end},
   {"Reload scripts", function() sys.reload() end},
@@ -40,7 +42,8 @@ function M.new()
     y = y + 14; gfx.line(30, y, ui.W - 30, y, 0); y = y + 18
     for i, a in ipairs(actions) do
       local col, row = (i - 1) % 2, (i - 1) // 2
-      ui.button(30 + col * (ui.W - 60) // 2 + (col == 1 and 6 or 0), y + row * 62, (ui.W - 60) // 2 - 6, 52, a[1], "act", {data = i, font = "small"})
+      local label = type(a[1]) == "function" and a[1]() or a[1]
+      ui.button(30 + col * (ui.W - 60) // 2 + (col == 1 and 6 or 0), y + row * 62, (ui.W - 60) // 2 - 6, 52, label, "act", {data = i, font = "small"})
     end
     local used, peak, limit = sys.mem()
     gfx.text(string.format("inky %s \u{00B7} build %s \u{00B7} scripts %d/%d KB", sys.version(), select(2, sys.version()), used // 1024, limit // 1024),

@@ -118,6 +118,8 @@ On home Wi-Fi, the device can also fetch decks itself: Phone link → **Download
 
 ## Changing the UI without reflashing
 
+**Home skins.** `sys/home.lua` picks the home screen from the `skin` setting (Settings → **Home style**): `cyber`, the default (`home_cyber.lua`: a cyberdeck console with status bars, numbered panels, and every Games-shelf deck one tap away under PROGRAMS), or `classic` (`home_classic.lua`: the manuscript title page). The deck browser follows the same choice. A new skin is a file `sys/home_<name>.lua` that returns `{new = ...}` like those two. Set `skin` to its name (in the web console's Settings, or `sys.set("skin", "name")` in the Lua console) and reload. A skin that fails to load falls back to classic, and the log says why.
+
 For a whole new system (or new firmware), install an update: [UPDATES.md](UPDATES.md). For one file:
 
 1. Phone app → **Files** (or the web console → **Files**) → open `sys/home.lua` (or any other file). It loads the installed or built-in copy if the card has none.

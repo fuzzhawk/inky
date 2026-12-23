@@ -211,7 +211,8 @@ An error in any of these methods replaces the screen with an error page, so the 
 
 ## decks, cards
 
-- `decks.list()`, `decks.load(info)`, `decks.progress(id)`: what the home page and deck viewer use.
+- `decks.list([refresh], [all])`, `decks.load(info)`, `decks.progress(id)`: what the home page and deck viewer use. Hidden library decks are left out unless `all`.
+- `decks.shelves(list)`: the decks grouped into shelves (`sys/data/shelves.json`). `decks.cardState(id)`: a deck's saved card state.
 - `cards.get(type)` loads `sys/cards/<type>.lua`.
 - `cards.script(src, dir)` loads a script card's module: the deck folder first, then `sys/play/`.
 

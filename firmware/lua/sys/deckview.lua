@@ -17,7 +17,7 @@ function M.new(info)
     self.si = ui.clamp(p.s, 1, #d.stacks)
     self.ci = ui.clamp(p.c, 1, math.max(1, #d.stacks[self.si].cards))
     self.pg = p.p or 1
-    self.saved = decks.readJson("state/cards/" .. info.id .. ".json") or {}
+    self.saved = decks.cardState(info.id)
     decks.touch(info.id)
     self:enterCard(true)
     app.redraw("full")

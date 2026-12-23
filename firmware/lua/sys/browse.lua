@@ -5,6 +5,14 @@ local M = {}
 
 local TOP, ROW, BOTTOM = 160, 70, 74
 
+-- the look follows the home skin (home.lua): manuscript type, or the cyberdeck's terminal type and inverted tabs
+local function look()
+  if sys.get("skin", "cyber") == "classic" then
+    return {cyber = false, head = "fell_sc", title = "fell_sc", info = "small", up = function(t) return t end}
+  end
+  return {cyber = true, head = "term_lg", title = "term_lg", info = "mono", up = function(t) return (tostring(t):upper()) end}
+end
+
 function M.new(shelfName)
   local s = { name = "browse", refresh = "auto", shelf = 1, page = 1, want = shelfName }
 
@@ -34,6 +42,7 @@ function M.new(shelfName)
   function s:draw()
     gfx.clear()
     local W, H = ui.W, ui.H
+    local L = look()
     local sh = self.shelves[self.shelf]
     if not sh then
       gfx.text("Decks", 0, 24, {font = "fell_title", align = "center", width = W})
@@ -46,15 +55,18 @@ function M.new(shelfName)
     for i, o in ipairs(self.shelves) do
       local x = 16 + (i - 1) * tw
       local on = i == self.shelf
-      if on then gfx.fill(x + 2, 12, tw - 4, 64, 0) else gfx.rect(x + 2, 12, tw - 4, 64, 0, 1) end
+      if L.cyber then
+        local x1, x2 = x + 2, x + tw - 2
+        gfx.poly({x1, 12, x2 - 10, 12, x2, 22, x2, 76, x1, 76}, 0, on, 1)
+      elseif on then gfx.fill(x + 2, 12, tw - 4, 64, 0) else gfx.rect(x + 2, 12, tw - 4, 64, 0, 1) end
       gfx.text(o.mark, x, 16, {font = "symbols", align = "center", width = tw, color = on and 255 or 0})
-      gfx.text(o.short, x + 4, 50, {font = "small", align = "center", width = tw - 8, lines = 1, color = on and 255 or 0})
+      gfx.text(L.up(o.short), x + 4, 50, {font = L.info == "mono" and "mono" or "small", align = "center", width = tw - 8, lines = 1, color = on and 255 or 0})
       ui.target(x, 8, tw, 72, "shelf", i)
     end
     -- shelf heading
-    gfx.text(sh.name, 0, 88, {font = "fell_sc", align = "center", width = W})
+    gfx.text(L.cyber and ("/" .. L.up(sh.name)) or sh.name, 0, L.cyber and 84 or 88, {font = L.head, align = "center", width = W})
     local line = #sh.decks .. (#sh.decks == 1 and " deck" or " decks") .. (sh.blurb and (" \u{00B7} " .. sh.blurb) or "")
-    gfx.text(line, 30, 122, {font = "small", align = "center", width = W - 60, lines = 1})
+    gfx.text(L.up(line), 30, 122, {font = L.info, align = "center", width = W - 60, lines = 1})
     gfx.line(24, TOP - 10, W - 24, TOP - 10, 0)
     -- decks on this page
     local per, pages = perPage(), self:pages()
@@ -64,12 +76,12 @@ function M.new(shelfName)
       local dk = sh.decks[i]
       local st = ui.style(dk.style)
       gfx.text(dk.mark or st.mark or "\u{2726}", 26, y + 8, {font = "symbols"})
-      gfx.text(dk.title, 66, y, {font = "fell_sc", width = W - 96, lines = 1})   -- one face for every deck, so rows line up
+      gfx.text(dk.title, 66, L.cyber and y - 6 or y, {font = L.title, width = W - 96, lines = 1})   -- one face for every deck, so rows line up
       local label, mark = state(dk)
       local info = dk.cards .. " cards \u{00B7} " .. label
-      gfx.text(info, 66, y + 34, {font = "small", width = W - 120, lines = 1})
+      gfx.text(L.up(info), 66, y + 34, {font = L.info, width = W - 120, lines = 1})
       if mark and label ~= "new" then gfx.circle(W - 36, y + 42, 5, 0, true) end
-      if label == "new" then gfx.text("new", W - 30, y + 34, {font = "small", align = "right", width = 0}) end
+      if label == "new" then gfx.text(L.up("new"), W - 30, y + 34, {font = L.info, align = "right", width = 0}) end
       ui.target(16, y - 6, W - 32, ROW - 4, "deck", dk)
       y = y + ROW
     end
@@ -79,8 +91,8 @@ function M.new(shelfName)
     local prevName = self.page == 1 and self.shelves[(self.shelf - 2) % n + 1].short or "back"
     local nextName = self.page == pages and self.shelves[self.shelf % n + 1].short or "more"
     if n > 1 or pages > 1 then
-      gfx.text("\u{2039} " .. prevName, 26, H - 34, {font = "small", width = 0})
-      gfx.text(nextName .. " \u{203A}", W - 26, H - 34, {font = "small", align = "right", width = 0})
+      gfx.text("\u{2039} " .. L.up(prevName), 26, H - 34, {font = L.info, width = 0})
+      gfx.text(L.up(nextName) .. " \u{203A}", W - 26, H - 34, {font = L.info, align = "right", width = 0})
       ui.target(0, H - BOTTOM + 10, W // 3, BOTTOM - 10, "prev")
       ui.target(W - W // 3, H - BOTTOM + 10, W // 3, BOTTOM - 10, "next")
     end
