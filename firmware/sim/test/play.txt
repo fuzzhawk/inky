@@ -80,5 +80,132 @@ expect require("app").stack[2]:ctx().state.phase == "done" and require("app").st
 shot play-silence.png
 btn home
 wait 300
+# The Arcade: every game gets a few moves; a few check what happened
+eval local a=require("app"); while #a.stack > 1 do a.pop() end; for _,dk in ipairs(a.stack[1].decks) do if dk.id=="arcade" then a.push(require("deckview").new(dk)) end end; return "open arcade"
+wait 300
+eval require("app").stack[2]:jump("sandglass:2"); return "sandglass"
+wait 300
+drag 100 300 380 320 600
+wait 2500
+shot play-arcade-sandglass.png
+eval require("app").stack[2]:jump("longshot:2"); return "longshot"
+wait 300
+drag 86 590 10 660 500
+wait 4000
+shot play-arcade-longshot.png
+eval require("app").stack[2]:jump("orbit:2"); return "orbit"
+wait 300
+tap 240 400
+drag 240 200 320 200 300
+wait 2500
+shot play-arcade-orbit.png
+eval require("app").stack[2]:jump("keystone:2"); return "keystone"
+wait 300
+drag 80 740 240 600 400
+wait 2000
+shot play-arcade-keystone.png
+eval require("app").stack[2]:jump("marble:2"); return "marble"
+wait 300
+tap 240 400
+wait 1000
+shot play-arcade-marble.png
+eval require("app").stack[2]:jump("demolition:2"); return "demolition"
+wait 300
+tap 240 600
+tap 240 500
+wait 1000
+shot play-arcade-demolition.png
+eval require("app").stack[2]:jump("ronin:2"); return "ronin"
+wait 300
+drag 240 600 400 500 200
+wait 1500
+tap 200 600
+wait 1500
+shot play-arcade-ronin.png
+eval require("app").stack[2]:jump("lantern:2"); return "lantern"
+wait 300
+drag 240 430 300 300 400
+wait 1500
+shot play-arcade-lantern.png
+eval require("app").stack[2]:jump("weasel:2"); return "weasel"
+wait 300
+tap 240 300
+wait 2500
+shot play-arcade-weasel.png
+eval require("app").stack[2]:jump("harpoon:2"); return "harpoon"
+wait 1200
+tap 300 500
+wait 2200
+drag 240 300 240 600 300
+wait 500
+expect require("app").stack[2]:ctx().state.zone == 2
+shot play-arcade-harpoon.png
+eval require("app").stack[2]:jump("courier:2"); return "courier"
+wait 300
+tap 50 770
+tap 330 770
+tap 430 770
+tap 290 714
+wait 500
+expect require("app").stack[2]:ctx().state.turn == 1
+shot play-arcade-courier.png
+eval require("app").stack[2]:jump("ziggurat:2"); return "ziggurat"
+wait 300
+tap 220 480
+drag 34 700 400 480 500
+wait 500
+expect require("app").stack[2]:ctx().state.gate == 1
+shot play-arcade-ziggurat.png
+eval require("app").stack[2]:jump("fog:2"); return "fog"
+wait 2000
+tap 240 300
+wait 500
+shot play-arcade-fog.png
+eval require("app").stack[2]:jump("rooms:2"); return "rooms"
+wait 500
+tap 240 260
+wait 200
+drag 240 300 240 420 200
+drag 240 300 240 420 200
+wait 300
+expect require("app").stack[2]:ctx().cache.R.blocks[1][2] == 5
+shot play-arcade-rooms.png
+eval require("app").stack[2]:jump("train:2"); return "train"
+wait 3500
+expect require("app").stack[2]:ctx().state.pos >= 2
+shot play-arcade-train.png
+eval require("app").stack[2]:jump("cave:2"); return "cave"
+wait 300
+drag 216 300 216 500 200
+drag 216 300 216 500 200
+drag 216 300 216 500 200
+wait 300
+shot play-arcade-cave.png
+eval require("app").stack[2]:jump("static:2"); return "static"
+wait 2500
+drag 400 400 100 400 300
+wait 500
+expect require("app").stack[2]:ctx().state.rule == 2
+shot play-arcade-static.png
+eval require("app").stack[2]:jump("moss:2"); return "moss"
+wait 300
+drag 60 300 420 340 800
+wait 3000
+expect #require("app").stack[2]:ctx().state.strokes == 1
+shot play-arcade-moss.png
+eval require("app").stack[2]:jump("ghost:2"); return "ghost"
+wait 300
+drag 100 200 380 300 600
+wait 300
+expect #require("app").stack[2]:ctx().state.strokes == 1
+shot play-arcade-ghost.png
+eval require("app").stack[2]:jump("creature:2"); return "creature"
+wait 500
+expect dofile("decks/arcade/play/core.lua").loadJson("creature").visits >= 1
+shot play-arcade-creature.png
+eval require("sleep").draw(); return "creature sleep screen"
+shot play-arcade-sleep.png
+btn home
+wait 300
 expect-no-errors
 expect-running

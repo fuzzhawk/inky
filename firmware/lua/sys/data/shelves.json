@@ -1,7 +1,54 @@
 [
- {"name": "Night Stories", "short": "Stories", "mark": "\u263e", "blurb": "mysteries, comics, oracles, fragments and games", "match": ["issue"]},
- {"name": "Mythology", "short": "Myths", "mark": "\u2609", "blurb": "the old stories of the world, culture by culture", "match": ["mythology"]},
- {"name": "After Dark", "short": "After Dark", "mark": "\u2665", "blurb": "erotic history, and transgressive art and music", "match": ["after dark"]},
- {"name": "Grimoire", "short": "Grimoire", "mark": "\u263f", "blurb": "magicians and occult orders, their lives and practices", "match": ["grimoire"]},
- {"name": "More", "short": "More", "mark": "\u2726", "blurb": "everything else", "match": []}
+ {
+  "name": "Night Stories",
+  "short": "Stories",
+  "mark": "☾",
+  "blurb": "mysteries, comics, oracles, fragments and games",
+  "match": [
+   "issue"
+  ]
+ },
+ {
+  "name": "Mythology",
+  "short": "Myths",
+  "mark": "☉",
+  "blurb": "the old stories of the world, culture by culture",
+  "match": [
+   "mythology"
+  ]
+ },
+ {
+  "name": "After Dark",
+  "short": "After Dark",
+  "mark": "♥",
+  "blurb": "erotic history, and transgressive art and music",
+  "match": [
+   "after dark"
+  ]
+ },
+ {
+  "name": "Grimoire",
+  "short": "Grimoire",
+  "mark": "☿",
+  "blurb": "magicians and occult orders, their lives and practices",
+  "match": [
+   "grimoire"
+  ]
+ },
+ {
+  "name": "Games",
+  "short": "Games",
+  "mark": "⚀",
+  "blurb": "the arcade: games and art toys for slow screens",
+  "match": [
+   "arcade"
+  ]
+ },
+ {
+  "name": "More",
+  "short": "More",
+  "mark": "✦",
+  "blurb": "everything else",
+  "match": []
+ }
 ]

@@ -288,6 +288,28 @@ Built-in scripts: `lightsout` (size), `slider` (size), `mines` (mines), `life`, 
 (minutes, dim). A deck can ship its own in `play/<name>.lua` (`src: play/<name>.lua`); see `docs/LUA_API.md`.
 Design for one refresh a second: turn-based puzzles, slow cellular automata, a step per tap.
 
+**The Arcade** (`decks/arcade`, on the Games shelf) is the worked example of a games deck: twenty games and toys,
+each a group of a how-to card and a `script` card. Its parts are `head.md` plus one `gNN-<id>.md` per game;
+build the deck with `cat head.md g*.md > arcade.deck.md`. Shared code lives in the deck's `play/` folder, which
+`deckc` ships whole:
+
+- `play/core.lua`: the engine. `K.game{...}` turns a table of callbacks (`enter`, `draw`, `input`, `live`,
+  `tick`, `icons`, `onIcon`, `sleepDraw`) into a full-screen script card with a title bar and icons. It also
+  has gesture capture (tap, long press, drag paths with release velocity), dithered tones, seeded noise,
+  sprites, saving under `state/arcade/`, and the trinket shelf the games share (`K.addTrinket`, `K.trinkets`,
+  `K.drawTrinket`).
+- `play/phys.lua`: rigid-body physics for convex polygons and circles, with friction, restitution, pins
+  and sleeping, used by Long Shot, Keystone, Marble Plumber and Demolition Postcard.
+- `play/art/*.ib`: character sprites baked from the Crystal Sprite engine (F33d) by
+  `tools/arcade_sprites.py ENGINE.js OUTDIR`. They are 1x grey strips, posterised to three tones, facing
+  east only; the engine mirrors and scales them on the device.
+
+**Sleep screen.** A game can leave a picture on the sleep screen: `K.setSleep("moss", data)` writes
+`state/arcade/sleep.json`, and when inky goes to sleep `sys/sleep.lua` runs `decks/arcade/play/moss.lua`'s
+`sleepDraw(data)` (6-second budget; any error falls back to the normal sleep screen). `K.setSleep(nil)`
+gives the screen back. Orbit Garden, Moss, Ghost Ink and Pocket Creature use it. Pocket Creature also uses
+each sleep as a turn of its life.
+
 ## 7. Procedural art
 
 `art: <kind> key=value flag …` draws a figure in code: crisp at any size, and every `seed` differs.

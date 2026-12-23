@@ -25,6 +25,7 @@ A late-night reading device built on the **Xteink X4 Pro** (ESP32-S3, 8 MB PSRAM
 | **Sound & Art Underground** | cabinet | Derbyshire, Oram, Schaeffer, Cage (with a working 4′33″), Moondog, Sun Ra, Partch, Nancarrow, industrial music, af Klint. |
 | **Poems & Fragments** | classic | Whitman, Sappho, Heraclitus, Poe, Blake, Bashō, Dickinson, Shelley, Rossetti. |
 | **Night Games** | plain | Codebreaker, Marienbad (nim), Lights Out, Fifteen, Field, riddles, Life, and *The Lantern House*, a branching story. |
+| **Arcade** | plain | Twenty games and art toys built for one refresh a second, on the Games shelf. Physics: Long Shot, Orbit Garden, Sandglass, Keystone, Marble Plumber, Demolition Postcard. Turn-based action: Ink Ronin, Plague Lantern, Grapple Weasel, Harpoon, Rooftop Courier. Adventure: Ziggurat, Fog Walker, One Room Deep, Night Train, Cave Diver. Toys: Face in the Static, Moss, Ghost Ink, Pocket Creature (which lives on the sleep screen). |
 
 ## Layout
 
