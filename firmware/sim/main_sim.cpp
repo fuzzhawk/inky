@@ -22,7 +22,7 @@ static Btn btnOf(const std::string& s) {
 }
 int main(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: inky_sim script.txt   (env: INKY_SD=sd root, INKY_HTTP_PORT, INKY_QUIET)\n"); return 1; }
-  logx::begin(); int streak = logx::bootReport(); hal::init(); logx::attachSd(); rt::init(streak);
+  logx::begin(); int streak = logx::bootReport(); hal::otaBootCheck(); hal::init(); logx::attachSd(); rt::init(streak);
   run(200);
   std::ifstream in(argv[1]); std::string line; int fails = 0; uint32_t logMark = 0;
   while (std::getline(in, line)) {

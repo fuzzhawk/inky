@@ -15,6 +15,7 @@ uint32_t lastPushMs();
 uint32_t pushes(Refresh m);
 void requestReload();                // restart the script runtime after this step
 void requestSleep();                 // sleep screen + deep sleep after this step
+void restartSoon(const std::string& why);   // show why, then restart the device (after a firmware update)
 void enterSafeMode(const std::string& reason);
 bool safeMode();
 // phone API server

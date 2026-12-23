@@ -11,7 +11,7 @@
 #include "factory_data.h"     // generated: kFactory[], kFactorySize (tools/mkfactory.py)
 
 namespace {
-bool g_factoryOnly = false;
+bool g_factoryOnly = false; std::string g_pkg;
 struct FEntry { const uint8_t* p; size_t n; };
 std::map<std::string, FEntry>& factory() {
   static std::map<std::string, FEntry> m; static bool parsed = false;
@@ -27,7 +27,8 @@ std::map<std::string, FEntry>& factory() {
   }
   return m;
 }
-bool sysPath(const std::string& rel) { return rel.compare(0, 4, "sys/") == 0 || rel == "sys"; }
+bool sysPath(const std::string& rel) { return rel.compare(0, 4, "sys/") == 0 || rel == "sys" || rel.compare(0, 4, "web/") == 0 || rel == "web"; }
+bool statOk(const std::string& a, struct stat* st) { return ::stat(a.c_str(), st) == 0; }
 }
 bool vfsMkdirs(const std::string& a) {
   std::string cur; size_t i = 0;
@@ -49,9 +50,20 @@ bool valid(const std::string& r) {
 std::string abs(const std::string& rel) { return std::string(hal::fsRoot()) + "/inky" + (rel.empty() ? "" : "/" + rel); }
 void factoryOnly(bool on) { g_factoryOnly = on; }
 bool factoryOnlyMode() { return g_factoryOnly; }
-bool onSd(const std::string& rel) {
+bool layered(const std::string& rel) { return sysPath(rel); }
+void setPackage(const std::string& d) { g_pkg = d; }
+const std::string& package() { return g_pkg; }
+std::string locate(const std::string& rel) {
+  if (!valid(rel) || !hal::sdMounted()) return "";
+  bool lay = sysPath(rel); if (lay && g_factoryOnly) return "";
+  struct stat st; std::string a = abs(rel); if (statOk(a, &st)) return a;
+  if (lay && !g_pkg.empty()) { std::string b = g_pkg + (rel.empty() ? "" : "/" + rel); if (statOk(b, &st)) return b; }
+  return "";
+}
+bool onSd(const std::string& rel) { return !locate(rel).empty(); }
+bool overridden(const std::string& rel) {
   if (!valid(rel) || !hal::sdMounted() || (g_factoryOnly && sysPath(rel))) return false;
-  struct stat st; return stat(abs(rel).c_str(), &st) == 0;
+  struct stat st; return statOk(abs(rel), &st);
 }
 const uint8_t* factoryFile(const std::string& rel, size_t* n) {
   auto& m = factory(); auto it = m.find(rel); if (it == m.end()) return nullptr; if (n) *n = it->second.n; return it->second.p;
@@ -60,8 +72,9 @@ std::vector<std::string> factoryNames() { std::vector<std::string> v; for (auto&
 
 bool read(const std::string& rel, std::string& out, size_t max) {
   if (!valid(rel)) return false;
-  if (onSd(rel)) {
-    FILE* f = fopen(abs(rel).c_str(), "rb");
+  std::string at = locate(rel);
+  if (!at.empty()) {
+    FILE* f = fopen(at.c_str(), "rb");
     if (f) {
       fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
       if (n >= 0 && (size_t)n <= max) { out.resize(n); bool ok = n == 0 || fread(&out[0], 1, n, f) == (size_t)n; fclose(f); if (ok) return true; }
@@ -96,7 +109,7 @@ bool remove(const std::string& rel) {
 }
 bool removeTree(const std::string& rel) {
   if (!valid(rel) || rel.empty()) return false;
-  for (auto& e : list(rel)) if (!e.factory) { std::string p = rel + "/" + e.name; if (e.dir) removeTree(p); else remove(p); }
+  for (auto& e : list(rel)) if (e.layer == 0) { std::string p = rel + "/" + e.name; if (e.dir) removeTree(p); else remove(p); }
   return remove(rel);
 }
 bool rename(const std::string& from, const std::string& to) {
@@ -111,35 +124,41 @@ bool exists(const std::string& rel) {
   return false;
 }
 bool isDir(const std::string& rel) {
-  if (onSd(rel)) { struct stat st; stat(abs(rel).c_str(), &st); return S_ISDIR(st.st_mode); }
+  std::string at = locate(rel); if (!at.empty()) { struct stat st; if (stat(at.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return true; if (!sysPath(rel)) return false; }
   std::string pre = rel.empty() ? "" : rel + "/"; for (auto& e : factory()) if (e.first.compare(0, pre.size(), pre) == 0 && e.first != rel) return true;
   return false;
 }
 long size(const std::string& rel) {
-  if (onSd(rel)) { struct stat st; if (stat(abs(rel).c_str(), &st) == 0) return st.st_size; }
+  std::string at = locate(rel); if (!at.empty()) { struct stat st; if (stat(at.c_str(), &st) == 0) return st.st_size; }
   size_t n; return factoryFile(rel, &n) ? (long)n : -1;
 }
 bool mkdirs(const std::string& rel) { return valid(rel) && hal::sdMounted() && vfsMkdirs(abs(rel)); }
 std::vector<Entry> list(const std::string& rel) {
   std::vector<Entry> out; if (!valid(rel)) return out;
-  if (hal::sdMounted() && !(g_factoryOnly && sysPath(rel + "/"))) {
-    if (DIR* d = opendir(abs(rel).c_str())) {
+  auto have = [&](const std::string& n) { for (auto& o : out) if (o.name == n) return true; return false; };
+  auto scan = [&](const std::string& dirAbs, int layer) {
+    if (DIR* d = opendir(dirAbs.c_str())) {
       while (dirent* e = readdir(d)) {
-        std::string n = e->d_name; if (n == "." || n == "..") continue;
-        std::string full = abs(rel.empty() ? n : rel + "/" + n); struct stat st; bool isd = false; long sz = 0;
+        std::string n = e->d_name; if (n == "." || n == ".." || have(n)) continue;
+        if (n.size() > 5 && (n.compare(n.size() - 5, 5, ".part") == 0)) continue;
+        std::string full = dirAbs + "/" + n; struct stat st; bool isd = false; long sz = 0;
         if (stat(full.c_str(), &st) == 0) { isd = S_ISDIR(st.st_mode); sz = st.st_size; }
-        out.push_back({n, isd, sz, false});
+        out.push_back({n, isd, sz, false, layer});
       }
       closedir(d);
     }
+  };
+  bool lay = sysPath(rel + "/");
+  if (hal::sdMounted() && !(g_factoryOnly && lay)) {
+    scan(abs(rel), 0);
+    if (lay && !g_pkg.empty()) scan(g_pkg + (rel.empty() ? "" : "/" + rel), 1);
   }
   std::string pre = rel.empty() ? "" : rel + "/";
   for (auto& e : factory()) {
     if (e.first.compare(0, pre.size(), pre) != 0) continue;
     std::string rest = e.first.substr(pre.size()); size_t sl = rest.find('/');
     std::string n = sl == std::string::npos ? rest : rest.substr(0, sl);
-    bool have = false; for (auto& o : out) if (o.name == n) { have = true; break; }
-    if (!have) out.push_back({n, sl != std::string::npos, sl == std::string::npos ? (long)e.second.n : 0, true});
+    if (!have(n)) out.push_back({n, sl != std::string::npos, sl == std::string::npos ? (long)e.second.n : 0, true, 2});
   }
   std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) { return a.dir != b.dir ? a.dir : a.name < b.name; });
   return out;
@@ -153,8 +172,20 @@ std::string base(const std::string& p) { size_t s = p.find_last_of('/'); return 
 std::string dir(const std::string& p) { size_t s = p.find_last_of('/'); return s == std::string::npos ? "" : p.substr(0, s); }
 int restoreFactory(const std::string& prefix) {
   int n = 0;
-  for (auto& name : factoryNames()) if (name.compare(0, prefix.size(), prefix) == 0 && onSd(name)) { if (remove(name)) n++; }
+  for (auto& name : factoryNames()) if (name.compare(0, prefix.size(), prefix) == 0 && overridden(name)) { if (remove(name)) n++; }
   LOGW("vfs", "restored factory copies: removed %d SD overrides under %s", n, prefix.c_str());
+  return n;
+}
+int moveOverrides(const std::string& to) {
+  int n = 0;
+  for (const char* top : {"sys", "web"}) {
+    struct stat st; if (!statOk(abs(top), &st) || !S_ISDIR(st.st_mode)) continue;
+    int files = 0; std::vector<std::string> stack{top};
+    while (!stack.empty()) { std::string d = stack.back(); stack.pop_back(); for (auto& e : list(d)) if (e.layer == 0) { if (e.dir) stack.push_back(d + "/" + e.name); else files++; } }
+    vfsMkdirs(abs(to));
+    if (::rename(abs(top).c_str(), abs(to + "/" + top).c_str()) == 0) { n += files; LOGW("vfs", "moved %d override file(s) from %s/ to %s/%s/", files, top, to.c_str(), top); }
+    else LOGW("vfs", "could not move the %s/ overrides aside", top);
+  }
   return n;
 }
 }

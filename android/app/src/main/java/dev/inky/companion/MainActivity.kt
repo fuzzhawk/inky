@@ -96,6 +96,29 @@ class MainActivity : Activity() {
     return f
   }
 
+  /** stream a file to the device; reports progress every 5 % and the device's answer (also when it answers early) */
+  private fun send(id: Int, f: File, url: String, method: String, token: String, deleteAfter: Boolean) {
+    try {
+      val c = open(url, method, token, 120000)
+      c.doOutput = true; c.setFixedLengthStreamingMode(f.length())
+      val buf = ByteArray(32 * 1024); var sent = 0L; var last = -1
+      try {
+        f.inputStream().use { i -> c.outputStream.use { o ->
+          while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); sent += n
+            val pct = (sent * 100 / maxOf(1, f.length())).toInt(); if (pct / 5 != last) { last = pct / 5; js("onProgress", id, pct) } } } }
+      } catch (e: Exception) {
+        // the device may have answered early (an error) and closed the connection: report its answer if there is one
+        val code = try { c.responseCode } catch (_: Exception) { -1 }
+        val why = if (code > 0) (c.errorStream ?: c.inputStream)?.bufferedReader()?.readText() ?: "" else ""
+        js("onUploaded", id, code, if (code > 0) why else "${e.javaClass.simpleName}: ${e.message} after ${sent} of ${f.length()} bytes")
+        if (deleteAfter) f.delete(); return
+      }
+      val code = c.responseCode
+      js("onUploaded", id, code, (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
+    } catch (e: Exception) { js("onUploaded", id, -1, "${e.javaClass.simpleName}: ${e.message}") }
+    if (deleteAfter) f.delete()
+  }
+
   inner class Bridge {
     /** mDNS: the device advertises _inky._tcp while its Phone link page is open. -> onDevice(name, ip, port) */
     @JavascriptInterface fun discover() {
@@ -180,28 +203,15 @@ class MainActivity : Activity() {
     }
     /** stream a local file to the device at dest (SD path under inky/). -> onProgress(id, pct), onUploaded(id, status, body) */
     @JavascriptInterface fun upload(id: Int, localPath: String, base: String, dest: String, token: String, deleteAfter: Boolean) {
-      thread {
-        val f = File(localPath)
-        try {
-          val c = open("$base/api/file?path=" + URLEncoder.encode(dest, "UTF-8"), "PUT", token, 90000)
-          c.doOutput = true; c.setFixedLengthStreamingMode(f.length())
-          val buf = ByteArray(32 * 1024); var sent = 0L; var last = -1
-          try {
-            f.inputStream().use { i -> c.outputStream.use { o ->
-              while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); sent += n
-                val pct = (sent * 100 / maxOf(1, f.length())).toInt(); if (pct / 5 != last) { last = pct / 5; js("onProgress", id, pct) } } } }
-          } catch (e: Exception) {
-            // the device may have answered early (an error) and closed the connection: report its answer if there is one
-            val code = try { c.responseCode } catch (_: Exception) { -1 }
-            val why = if (code > 0) (c.errorStream ?: c.inputStream)?.bufferedReader()?.readText() ?: "" else ""
-            js("onUploaded", id, code, if (code > 0) why else "${e.javaClass.simpleName}: ${e.message} after ${sent} of ${f.length()} bytes")
-            if (deleteAfter) f.delete(); return@thread
-          }
-          val code = c.responseCode
-          js("onUploaded", id, code, (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
-        } catch (e: Exception) { js("onUploaded", id, -1, "${e.javaClass.simpleName}: ${e.message}") }
-        if (deleteAfter) f.delete()
-      }
+      thread { send(id, File(localPath), "$base/api/file?path=" + URLEncoder.encode(dest, "UTF-8"), "PUT", token, deleteAfter) }
+    }
+    /** POST a local file to a device URL (updates: /api/update/system, /api/update/firmware). Same callbacks as upload. */
+    @JavascriptInterface fun postFile(id: Int, localPath: String, url: String, token: String, deleteAfter: Boolean) {
+      thread { send(id, File(localPath), url, "POST", token, deleteAfter) }
+    }
+    /** open a page in the browser (the web console that inky serves) */
+    @JavascriptInterface fun openUrl(url: String) {
+      runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { js("onStatus", "No browser: ${e.message}") } }
     }
     @JavascriptInterface fun deleteLocal(path: String) { File(path).let { if (it.isDirectory) it.deleteRecursively() else it.delete() } }
     /** kind: book (any file to books/), pdf (render to a page book), file (any file; JS chooses where) */

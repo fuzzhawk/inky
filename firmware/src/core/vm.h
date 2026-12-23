@@ -20,10 +20,15 @@ namespace vm {
 bool start(std::string* err);          // new state, run sys/boot.lua
 void stop();
 bool running();
+bool busy();                           // inside a Lua call right now (a script called into the core)
 // one main-loop step: deliver events, run due work; returns ms until the script wants to run again (-1 = only on input)
 int step(const std::vector<UiEvent>& events);
 bool sleepHook();                      // ask the script to draw the sleep screen; false if it failed
 std::string eval(const std::string& code);   // console: run a chunk, return printed output + results or the error
+// a web request for /x/...: calls the script's inky_http(req) (req = {method, path, query, body, params}) and takes
+// back body [, status [, content type]]. A table body is sent as JSON. False when no script handles it.
+struct HttpOut { int status = 200; std::string type = "text/plain; charset=utf-8", body; };
+bool http(const std::string& method, const std::string& path, const std::string& query, const std::string& body, HttpOut& out);
 std::string lastError();
 uint32_t errorCount();
 size_t memUsed(); size_t memPeak(); size_t memLimit();

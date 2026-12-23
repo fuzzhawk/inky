@@ -1,14 +1,16 @@
-# inky platform (v2)
+# inky platform (v3)
 
-inky v2 is a thin, stable C++ core with everything you see written in Lua. The core runs the display, touch, buttons, SD card, Wi-Fi, logging and crash recovery. The home page, library, deck viewer, settings and every card type are Lua scripts that live on the SD card, so you can change the UI and how it behaves from the phone without reflashing.
+inky is a thin, stable C++ core with everything you see written in Lua. The core runs the display, touch, buttons, SD card, Wi-Fi, logging, crash recovery and the updater. The home page, library, deck viewer, settings, every card type, and the web console are files on the SD card or in an installed system package, so you can change the UI and how it behaves without reflashing. Since v3 the firmware itself updates over Wi-Fi too ([UPDATES.md](UPDATES.md)), so the USB cable is only needed for the very first install.
 
 ```
-┌────────────────────────── Lua (SD card: /inky/sys, falls back to the copy built into the firmware) ─┐
+┌──── Lua + web console (SD override → installed system package → copy built into the firmware) ──────┐
 │  boot.lua → app (screen stack) → home · library · reader · deckview · settings · log · phone       │
 │  cards/<type>.lua  (title text quote poem image list reveal choice comic oracle script)             │
 │  play/<name>.lua   (games and toys used by script cards)       lib/ (ui, art, decks, cards)         │
+│  web/  (the web console: index.html, console.js)       lib/routes.lua (/x/… routes written in Lua)  │
 ├───────────────────────────── Lua API: gfx screen fs json log sys net book ──────────────────────────┤
-│  C++ core: VM with memory cap and watchdog · safe mode · logging + crash ring · VFS · HTTP API       │
+│  C++ core: VM with memory cap and watchdog · safe mode · logging + crash ring · layered VFS ·        │
+│            HTTP server (API, console, /rescue) · updater (system packages, firmware OTA, rollback)   │
 │  HAL: UC8279 e-paper · GT911 touch + Home key · buttons · SD (SDMMC) · battery · RTC · front light   │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -18,6 +20,7 @@ Related docs:
 - [DECK_FORMAT.md](DECK_FORMAT.md): writing decks (paste it into Claude to have it write one).
 - [LOGGING.md](LOGGING.md): logs, crash reports and safe mode.
 - [DEPLOY.md](DEPLOY.md): flashing, first boot, and getting content onto the device.
+- [UPDATES.md](UPDATES.md): updating the system and the firmware over Wi-Fi, trials and rollback.
 - [BRINGUP.md](BRINGUP.md): the X4 Pro pin map and how it was found.
 
 ## The SD card
@@ -29,11 +32,14 @@ Everything lives in one folder, `/inky`, on the card. Scripts only see paths ins
 | `sys/` | The shell: `boot.lua`, screens, `lib/`, `cards/`, `play/`, `fonts/`, `data/`. **Empty by default**: every file falls back to the copy built into the firmware. Put a file here to replace the built-in one. | You, from the phone app's **Files** tab |
 | `decks/<id>/` | One deck: `deck.json` plus `img/*.ib` pictures and any deck-specific scripts. | The phone app (**Sync decks**) |
 | `books/` | Long reads: EPUB, FB2, HTML, TXT/MD, text PDFs, and `<name>/` folders of pre-rendered pages from the phone. | The phone app (**Send a book**) |
+| `web/` | Overrides for the web console's files, same rule as `sys/`. **Empty by default.** | You, from the web console's **Files** editor |
+| `system/` | Installed system packages (`<id>/sys/`, `<id>/web/`, `manifest.json`) and `state.json` (active, previous, trial). | The updater ([UPDATES.md](UPDATES.md)) |
+| `update/`, `backup/` | Downloads in progress; overrides moved aside when a system package was installed. | The updater |
 | `state/` | Reading progress, card state (game positions, oracle draws), book positions. Safe to delete. | The shell |
 | `logs/` | `inky.log` and its rotated copies. | The core |
 | `settings.json` | Settings (`light`, `warmth`, `sleep_min`, `full_every`, `gray`, `lua_mem_kb`, `wifi_mode`, `tz_min`, `feed_url`, Wi-Fi, pairing token). | The core |
 
-The firmware also contains a **factory copy** of `sys/` and the built-in test deck. If the card is missing or empty, inky still boots from the factory copy.
+The firmware also contains a **factory copy** of `sys/`, `web/` and the built-in test deck. A file under `sys/` or `web/` comes from the first of three layers that has it: an **override** on the card (`/inky/sys/…`), the **installed system package** (`/inky/system/<id>/sys/…`), and the **factory copy**. If the card is missing or empty, inky still boots from the factory copy. `fs.list` and `/api/files` report each entry's layer.
 
 ## Boot, steps and sleep
 
@@ -91,27 +97,32 @@ Pairing: the device shows a 4-digit code, and the phone sends it as the body of 
 
 | Endpoint | |
 |---|---|
-| `GET /api/info` | Version, build, battery, memory, SD, uptime (no token needed). |
+| `GET /api/info` | Version, build, API level, board, system version, battery, memory, SD, uptime (no token needed). |
 | `GET /api/files?path=` · `GET/PUT/DELETE /api/file?path=` · `POST /api/mkdir?path=` | Files under `/inky`. `DELETE …&tree=1` removes a folder. |
 | `GET /api/log?since=&level=&max=` · `GET /api/crash` | Log lines and the last crash report. |
 | `POST /api/eval` | Runs a Lua chunk on the device (body = code). Returns what it printed and its results, or the error. |
 | `POST /api/reload` | Restarts the Lua runtime, picking up changed scripts without a reboot. |
-| `POST /api/safe` · `POST /api/factory-restore` | Enter safe mode · delete the `sys/` overrides and reload. |
+| `POST /api/safe` · `POST /api/factory-restore` | Enter safe mode · delete the `sys/` and `web/` overrides and reload. |
+| `GET /api/update` · `POST /api/update/system` · `/firmware` · `/rollback` · `/overrides` · `/restart` | Updates over Wi-Fi: [UPDATES.md](UPDATES.md#api). |
+| `/x/…` | Routes written in Lua (`sys/lib/routes.lua`); see [LUA_API.md](LUA_API.md#routes-web-pages-in-lua). |
+| `GET /` (anything outside `/api/` and `/x/`) · `GET /rescue` | The web console (files under `web/`, no token for the page itself) · the rescue page built into the firmware. |
 | `GET /api/screen` | The current screen as a BMP image. |
 | `POST /api/input?type=&x=&y=&name=` | Inject a tap or button press (remote control). |
 | `GET/POST /api/settings` · `POST /api/wifi` | Settings and Wi-Fi credentials. The token and password are never returned. |
 | `POST /api/time` | Body `<unix seconds> <minutes east of UTC>`: sets the clock (system and RTC chip) and the time zone (`tz_min`). |
 | `POST /api/note?level=info\|warn\|error` | Body = text: writes a line tagged `phone` into the device log (the app reports its sync steps and failures this way). |
 
-The phone app's **Files**, **Log**, **Screen** and **Lua console** tabs are thin front ends for these endpoints. Every request is logged at debug level, and every refused or failed one as a warning with its status and reason.
+The phone app's **Files**, **Log**, **Screen**, **Lua console** and **Updates** cards, and the web console that inky serves at `http://<inky>/`, are thin front ends for these endpoints. The web console has pages for status, updates, a live screen you can tap, files (with an editor), the log, a Lua console, and settings. Every request is logged at debug level, and every refused or failed one as a warning with its status and reason.
 
 On home Wi-Fi, the device can also fetch decks itself: Phone link → **Download decks here** (`sys/sync.lua`) reads the feed at `feed_url` and downloads new and changed decks one file per step, writing each deck's `deck.json` last.
 
 ## Changing the UI without reflashing
 
-1. Phone app → **Files** → open `sys/home.lua` (or any other file). It loads the built-in copy if the card has none.
+For a whole new system (or new firmware), install an update: [UPDATES.md](UPDATES.md). For one file:
+
+1. Phone app → **Files** (or the web console → **Files**) → open `sys/home.lua` (or any other file). It loads the installed or built-in copy if the card has none.
 2. Edit it and tap **Save and reload**. The file is written to the card, so it now replaces the built-in copy, and the runtime restarts in about a second.
-3. If it breaks, the error shows on the device and in **Log**. Fix it, or open **Files** and delete your copy to go back to the built-in one. If the device ends up in safe mode, choose **Restore factory scripts**.
+3. If it breaks, the error shows on the device and in **Log**. Fix it, or open **Files** and delete your copy to go back to the built-in one. If the device ends up in safe mode, choose **Back to the factory system** (deletes the overrides and stops using any installed package).
 
 New card types go in `sys/cards/<type>.lua`, and new games or toys in `sys/play/<name>.lua` or inside a deck's folder. A deck can bring its own scripts with it (`src: myscript.lua` resolves to the deck folder first).
 

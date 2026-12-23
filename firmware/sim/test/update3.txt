@@ -1,0 +1,5 @@
+# firmware from a file on the card (sys.flash), as Settings > Software update does
+expect sys.update().firmware.running == "app1"
+eval local ok, err = sys.flash("fw.bin") return tostring(ok) .. " " .. tostring(err)
+expect sys.update().firmware.spare_valid
+wait 3000

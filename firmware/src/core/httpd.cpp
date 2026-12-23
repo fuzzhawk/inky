@@ -80,12 +80,17 @@ void Httpd::serve(int fd) {
   while (p < hdr.size()) { size_t e = hdr.find("\r\n", p); if (e == std::string::npos) e = hdr.size(); std::string l = hdr.substr(p, e - p); size_t c = l.find(':');
     if (c != std::string::npos) { std::string k = l.substr(0, c); for (auto& ch : k) ch = tolower(ch); rq.headers[k] = text::trim(l.substr(c + 1)); } p = e + 2; }
   rq.contentLength = atol(rq.header("content-length").c_str());
-  HttpRes rs; h_(rq, rs);
-  const char* st = rs.status == 200 ? "OK" : rs.status == 401 ? "Unauthorized" : rs.status == 404 ? "Not Found" : "Error";
+  HttpRes rs;
+  if (rq.method == "OPTIONS") { rs.status = 204; rs.headers = "Access-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE\r\n"; }
+  else h_(rq, rs);
+  int c = rs.status;
+  const char* st = c == 200 ? "OK" : c == 204 ? "No Content" : c == 400 ? "Bad Request" : c == 401 ? "Unauthorized" : c == 404 ? "Not Found" :
+                   c == 409 ? "Conflict" : c == 413 ? "Payload Too Large" : c == 503 ? "Service Unavailable" : "Error";
   FILE* f = nullptr; long flen = (long)rs.body.size();
   if (!rs.fileToSend.empty()) { f = fopen(rs.fileToSend.c_str(), "rb"); if (f) { fseek(f, 0, SEEK_END); flen = ftell(f); fseek(f, 0, SEEK_SET); } }
-  char h[256]; int hn = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %ld\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n", rs.status, st, rs.type.c_str(), flen);
-  sendAll(fd, h, hn);
+  std::string h = "HTTP/1.1 " + std::to_string(rs.status) + " " + st + "\r\nContent-Type: " + rs.type + "\r\nContent-Length: " + std::to_string(flen) +
+                  "\r\nAccess-Control-Allow-Origin: *\r\n" + rs.headers + "Connection: close\r\n\r\n";
+  sendAll(fd, h.data(), h.size());
   if (f) { size_t n; while ((n = fread(buf, 1, sizeof buf, f)) > 0) sendAll(fd, buf, n); fclose(f); }
   else sendAll(fd, rs.body.data(), rs.body.size());
 }

@@ -1,10 +1,12 @@
-# Deploying inky v2
+# Deploying inky v3
 
 Everything is built by GitHub Actions and served from **https://fuzzhawk.github.io/inky/**. You need Chrome on the Mac and the Android app, and nothing else.
 
-> **Status:** v2 runs on the X4 Pro: flashing, the phone link over inky's own Wi-Fi, deck sync and the deck viewer have all been used on the device. CI still tests every deck and game in the simulator before publishing.
+> **Status:** v2 runs on the X4 Pro: flashing, the phone link over inky's own Wi-Fi, deck sync and the deck viewer have all been used on the device. v3 (updates over Wi-Fi, the web console) is tested in the simulator; its first USB flash is also its first run on the device. CI still tests every deck and game in the simulator before publishing.
 
-## 1. Flash
+## 1. Flash (once)
+
+This is the last time inky needs the USB cable: from firmware 3 on, every update goes over Wi-Fi ([UPDATES.md](UPDATES.md)).
 
 1. Open https://fuzzhawk.github.io/inky/ in Chrome and plug the X4 Pro straight into the Mac, not through a hub.
 2. **Connect.**
@@ -85,11 +87,16 @@ The six starter decks have about 245 screen pages, roughly 3–5 hours of readin
 |---|---|
 | A card says "This card could not be shown" | A script error on that card. The message is on the card and in the log. The rest of the deck works. |
 | An error page instead of a screen | Tap **Back**. Phone app → **Log** shows the traceback. |
-| **Safe mode** screen | Read the reason. Try **Retry scripts**, then **Run factory scripts**. **Restore factory scripts** undoes every change in `sys/`. |
+| **Safe mode** screen | Read the reason. Try **Retry scripts**, then **Run factory scripts**. **Back to the factory system** undoes every change in `sys/` and stops using an installed system package. A browser at the address shown, `/rescue`, can install updates even then. |
+| An update made things worse | It goes back by itself if it fails to start or errors. Otherwise: Settings → Software update → **Go back**, or the web console → Update → **Previous system** / **Previous firmware**. |
 | Sync stops | The reason is shown under the Sync button and in inky's log. "No internet": turn on mobile data, or use **Download only** at home first. "network error" sending to inky: check the phone is still on inky-setup (Android sometimes switches back to a network with internet). |
 | Frozen, nothing responds | Press **Reset**. If it keeps happening, save a log from the flasher's monitor. |
 | Want gen 1 back | Flash **inky gen 1** from the flasher. Your books stay on the SD card. Gen 1 ignores `/inky/`. |
 | Want stock back | Flash your backup with **Local file at 0x0**. |
+
+## 7. Updates
+
+Settings → **Software update** checks for updates on your home Wi-Fi and installs them. Or use the web console (`http://192.168.4.1/` on inky's own Wi-Fi → **Update**) or the phone app (**Tools** → **Updates**). Details are in [UPDATES.md](UPDATES.md).
 
 ## Licences
 

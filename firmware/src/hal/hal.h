@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <time.h>
 #include <string>
+#include <functional>
 
 constexpr int SCREEN_W = 480;   // portrait
 constexpr int SCREEN_H = 800;
@@ -73,6 +74,20 @@ namespace hal {
   std::string ipAddress();
   void mdnsAdvertise(const char* hostname, uint16_t port);
   int httpGet(const std::string& url, std::string& out, size_t maxBytes);
+  // stream a download to a file (absPath + ".part", renamed when complete). progress(got, total) may return false to stop;
+  // total is -1 when the server doesn't say. Returns the HTTP status, or <= 0 on a network or file error.
+  int httpDownload(const std::string& url, const std::string& absPath, const std::function<bool(long, long)>& progress);
+
+  // firmware updates: the new app image goes into the spare app slot, then boots on trial (see core/update.h)
+  struct OtaInfo { std::string running, spare; size_t spareSize = 0; int trialBoots = -1; std::string note; bool spareValid = false; };
+  bool otaBegin(std::string* err);
+  bool otaWrite(const uint8_t* d, size_t n, std::string* err);
+  bool otaEnd(std::string* err);         // checks the image, boots it at the next restart and starts a trial
+  void otaAbort();
+  OtaInfo otaInfo();
+  void otaBootCheck();                   // early at boot: counts trial boots, goes back after 3 that never confirmed
+  void otaConfirm();                     // the running firmware works: end its trial
+  bool otaRollback(std::string* err);    // boot the other slot at the next restart
   void prepareThread(size_t stackBytes, int core);
   void serialWrite(const char* s);    // raw line to USB serial (logging sink)
   bool serialHost();                   // a serial monitor is attached

@@ -5,6 +5,7 @@
 #include "../hal.h"
 #include "../panel.h"
 #include "sim.h"
+#include "../../core/log.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +78,76 @@ int httpGet(const std::string& url, std::string& out, size_t maxBytes) {
   int code = atoi(out.c_str() + nl + 1); out.resize(nl);
   if (out.size() > maxBytes) out.resize(maxBytes);
   return code ? code : -1;
+}
+int httpDownload(const std::string& url, const std::string& path, const std::function<bool(long, long)>& progress) {
+  if (getenv("INKY_OFFLINE")) return -1;
+  std::string q; for (char c : url) { if (c == '\'') q += "%27"; else q += c; }
+  std::string tmp = path + ".part";
+  std::string cmd = "curl -sL --max-time 120 -A 'inky/3' -o '" + tmp + "' -w '%{http_code}' '" + q + "'";
+  FILE* p = popen(cmd.c_str(), "r"); if (!p) return -1;
+  char b[16] = {0}; size_t n = fread(b, 1, sizeof b - 1, p); b[n] = 0; pclose(p);
+  int code = atoi(b);
+  struct stat st; long got = stat(tmp.c_str(), &st) == 0 ? (long)st.st_size : -1;
+  if (code != 200 || got < 0) { ::remove(tmp.c_str()); return code ? code : -1; }
+  if (progress && !progress(got, got)) { ::remove(tmp.c_str()); return -3; }
+  ::remove(path.c_str()); return ::rename(tmp.c_str(), path.c_str()) == 0 ? code : -2;
+}
+
+// ---- firmware updates, simulated: the spare slot is a file beside the SD folder, the trial state a small text file
+static std::string otaDir() { std::string d = std::string(fsRoot()) + "/../sim-ota"; mkdir(d.c_str(), 0775); return d; }
+static FILE* g_otaF = nullptr; static long g_otaN = 0; static std::string g_otaNote;
+struct SimOta { std::string running = "app0"; int trial = 0, boots = 0; std::string prev; };
+static SimOta otaLoad() {
+  SimOta o; FILE* f = fopen((otaDir() + "/state").c_str(), "r"); if (!f) return o;
+  char r[16] = {0}, pv[16] = {0}; if (fscanf(f, "%15s %d %d %15s", r, &o.trial, &o.boots, pv) >= 3) { o.running = r; o.prev = pv; }
+  fclose(f); return o;
+}
+static void otaSave(const SimOta& o) {
+  FILE* f = fopen((otaDir() + "/state").c_str(), "w"); if (!f) return;
+  fprintf(f, "%s %d %d %s\n", o.running.c_str(), o.trial, o.boots, o.prev.empty() ? "-" : o.prev.c_str()); fclose(f);
+}
+static std::string otherSlot(const std::string& s) { return s == "app0" ? "app1" : "app0"; }
+bool otaBegin(std::string* err) {
+  if (g_otaF) fclose(g_otaF);
+  g_otaF = fopen((otaDir() + "/spare.part").c_str(), "wb"); g_otaN = 0;
+  if (!g_otaF) { *err = "cannot open the simulated slot"; return false; }
+  return true;
+}
+bool otaWrite(const uint8_t* d, size_t n, std::string* err) {
+  if (!g_otaF) { *err = "no firmware update in progress"; return false; }
+  if (g_otaN + (long)n > 6 * 1024 * 1024) { *err = "image larger than the 6 MB slot"; return false; }
+  if (fwrite(d, 1, n, g_otaF) != n) { *err = "write failed"; return false; }
+  g_otaN += (long)n; return true;
+}
+bool otaEnd(std::string* err) {
+  if (!g_otaF) { *err = "no firmware update in progress"; return false; }
+  fclose(g_otaF); g_otaF = nullptr;
+  SimOta o = otaLoad(); std::string slot = otherSlot(o.running);
+  if (::rename((otaDir() + "/spare.part").c_str(), (otaDir() + "/" + slot + ".bin").c_str()) != 0) { *err = "rename failed"; return false; }
+  o.prev = o.running; o.running = slot; o.trial = 1; o.boots = 0; otaSave(o);   // "boots it at the next restart"
+  fprintf(stderr, "[sim] firmware image (%ld bytes) installed in %s; it runs on trial from the next start\n", g_otaN, slot.c_str());
+  return true;
+}
+void otaAbort() { if (g_otaF) { fclose(g_otaF); g_otaF = nullptr; ::remove((otaDir() + "/spare.part").c_str()); } }
+OtaInfo otaInfo() {
+  SimOta o = otaLoad(); OtaInfo i; i.running = o.running; i.spare = otherSlot(o.running); i.spareSize = 6 * 1024 * 1024;
+  struct stat st; i.spareValid = stat((otaDir() + "/" + i.spare + ".bin").c_str(), &st) == 0;
+  if (o.trial) i.trialBoots = o.boots; i.note = g_otaNote; return i;
+}
+void otaBootCheck() {
+  SimOta o = otaLoad(); if (!o.trial) return;
+  o.boots++;
+  if (o.boots > 3) {
+    g_otaNote = "the new firmware never got going after 3 starts: inky went back to the previous firmware"; o.running = o.prev; o.trial = 0;
+    LOGE("ota", "firmware trial failed 3 times: going back to %s", o.prev.c_str()); LOGW("ota", "%s", g_otaNote.c_str());
+  } else LOGW("ota", "new firmware on trial: start %d of 3 (confirmed after a minute of running)", o.boots);
+  otaSave(o);
+}
+void otaConfirm() { SimOta o = otaLoad(); if (o.trial) { o.trial = 0; o.boots = 0; otaSave(o); fprintf(stderr, "[sim] firmware trial confirmed\n"); } }
+bool otaRollback(std::string* err) {
+  SimOta o = otaLoad(); std::string other = otherSlot(o.running); struct stat st;
+  if (stat((otaDir() + "/" + other + ".bin").c_str(), &st) != 0 && other != "app0") { *err = "the other firmware slot holds no firmware"; return false; }
+  o.prev = o.running; o.running = other; o.trial = 0; otaSave(o); return true;
 }
 void prepareThread(size_t, int) {}
 void serialWrite(const char* s) { if (!getenv("INKY_QUIET")) { fputs(s, stderr); } }

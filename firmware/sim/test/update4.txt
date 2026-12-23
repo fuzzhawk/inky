@@ -1,0 +1,3 @@
+# a start that never reaches a healthy minute (the new firmware "fails")
+wait 500
+eval return "trial " .. sys.update().firmware.trial_boots .. " on " .. sys.update().firmware.running

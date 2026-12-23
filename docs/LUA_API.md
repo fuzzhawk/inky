@@ -15,6 +15,7 @@ The core calls these global functions:
 | `inky_step(events, now) -> ms or nil` | On input, or once the time the last call returned has passed. `events` is a list (see below). Return ms until you want to run again, or `nil` to run only on input. |
 | `inky_sleep()` | Just before deep sleep: draw the sleep screen. The core does a full refresh after it. |
 | `inky_error(msg)` | After the core caught an error from your code. |
+| `inky_http(req) -> body, [status], [type]` | A web request for `/x/…` (see [routes](#routes-web-pages-in-lua)). |
 
 Each call is one *step*. A step may run for 4 s of Lua time, not counting native calls such as screen refreshes, file reads and HTTP. Past that, the watchdog stops it with an error. Split long work across steps, or call `sys.budget(ms)` first.
 
@@ -35,6 +36,9 @@ Each call is one *step*. A step may run for 4 s of Lua time, not counting native
 The screen is 480 × 800, portrait. `gfx.W`, `gfx.H`.
 
 ## gfx: drawing
+
+`gfx.save(path, [bpp=1], [x, y, w, h])` saves the current target (the screen, or a canvas) as an `.ib` image: 1, 2 or 8 bits per pixel. It is useful for screenshots, and for caching something expensive to draw.
+
 
 Everything draws into the current target: the screen, or a canvas set with `gfx.target(c)`. Colours are `0..255` or `"black" | "dark" | "light" | "white"` (also `gfx.BLACK`, `DARK` = 85, `LIGHT` = 170, `WHITE`). The panel is 1-bit for `partial`/`fast` refreshes, so grays are dithered when shown, and drawn as real gray only by a `gray` refresh.
 
@@ -83,8 +87,10 @@ The shell (`app.lua`) calls `screen.show` for you after drawing, so screens and 
 | `fs.read(path, [max]) -> string` or `nil, err` | |
 | `fs.write(path, data) -> ok` | Atomic. Creates parent folders. |
 | `fs.append(path, data) -> ok` | |
-| `fs.list([dir]) -> {{name=, dir=, size=, factory=}, ...}` | SD entries plus built-in ones not overridden (`factory=true`). |
+| `fs.list([dir]) -> {{name=, dir=, size=, factory=, layer=}, ...}` | Under `sys/` and `web/`: overrides (`layer=0`), then the installed system package (`1`), then the built-in copy (`2`, `factory=true`). |
 | `fs.exists(p)` · `fs.isdir(p)` · `fs.size(p)` · `fs.onsd(p)` | `onsd` is false for a file that exists only as the factory copy. |
+| `fs.sha256(p) -> hex` or `nil` | SHA-256 of a file. |
+| `fs.unzip(zip, dir) -> count` or `nil, err` | Unpack a zip on the card into `dir`. |
 | `fs.remove(p, [tree])` · `fs.mkdir(p)` · `fs.rename(a, b)` | `tree = true` removes a folder and everything in it. |
 
 ## json
@@ -123,6 +129,11 @@ Details are in [LOGGING.md](LOGGING.md).
 | `sys.version() -> version, build` | |
 | `sys.stats()` | `{uptime, heap, psram, script_errors, image_cache, canvas_bytes, sd, factory_only, reset, boots}` |
 | `sys.fault([msg])` | Raise an error on purpose (for testing error handling). |
+| `sys.api() -> level, board` | The native API level (`INKY_API`) and board variant. Check it before using a function newer than your oldest supported firmware. |
+| `sys.update() -> table` | Update status, the same as `GET /api/update` ([UPDATES.md](UPDATES.md#api)). |
+| `sys.install(zip, [keepOverrides]) -> ok, message` | Install a system package from the card. Call `sys.reload()` to start it (on trial). |
+| `sys.flash(bin, [sha256]) -> ok, err` | Write a firmware image from the card into the spare slot; inky restarts into it about 1.5 s later (on trial). |
+| `sys.rollback("system" \| "factory" \| "firmware") -> ok, message` | Go back; reloads the scripts, or restarts for firmware. |
 
 ## net
 
@@ -132,6 +143,20 @@ Details are in [LOGGING.md](LOGGING.md).
 | `net.serve([on=true]) -> ok` | Start or stop Wi-Fi and the phone API. |
 | `net.wifi(ssid, [password])` | Save Wi-Fi credentials. |
 | `net.get(url, [maxBytes=512K]) -> body, status` or `nil, code` | Blocking HTTP(S) GET. The device must be online. |
+| `net.fetch(url, path, [sha256]) -> id` | Download in the background into a file on the card (any size). At most two at once. |
+| `net.job(id) -> {state, got, total, code, error, sha256}` | `state` is `running`, `done` or `error`. A finished job is forgotten once read. Poll it from `tick`. |
+
+## routes: web pages in Lua
+
+inky's web server hands every request for `/x/…` to `inky_http(req)`, which `boot.lua` passes to `require("routes")`. `req` is `{method, path, query, body, params}`, where `params` is the query string, decoded. A handler returns `body, [status=200], [content type]`, and a table body is sent as JSON. The requests need the pairing token, like the rest of the API.
+
+```lua
+local routes = require("routes")
+routes.add("GET", "/x/hello/(%w+)", function(req, who) return "hello " .. who end)
+routes.add("POST", "/x/note", function(req) fs.append("notes.txt", req.body .. "\n") return {ok = true} end)
+```
+
+Patterns are Lua patterns matched against the whole path, and captures are passed after `req`. Built-in routes, used by the web console: `GET /x/routes`, `GET /x/shell`, `GET /x/decks`, `POST /x/toast`, `POST /x/home`, `POST /x/open?deck=ID`. A handler runs on the main loop, under the same watchdog as a step.
 
 ## book
 

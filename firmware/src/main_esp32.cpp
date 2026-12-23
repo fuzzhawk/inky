@@ -10,6 +10,7 @@ SET_LOOP_TASK_STACK_SIZE(64 * 1024);   // Lua's parser and error tracebacks recu
 void setup() {
   logx::begin();
   int streak = logx::bootReport();
+  hal::otaBootCheck();   // before the drivers start: a new firmware that crashes here still gets counted and undone
   hal::init();
   logx::attachSd();
   rt::init(streak);

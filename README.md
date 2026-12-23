@@ -1,8 +1,8 @@
 # inky
 
-A late-night reading device built on the **Xteink X4 Pro** (ESP32-S3, 8 MB PSRAM, 4.3" e-paper with touch and front light). It shows **decks** (short chains of cards: text, poems, comics, engravings, oracles and small games paced for e-paper) and a **Library** of long reads. Everything on screen is a Lua script on the SD card, so the phone app can change the UI and behaviour without reflashing.
+A late-night reading device built on the **Xteink X4 Pro** (ESP32-S3, 8 MB PSRAM, 4.3" e-paper with touch and front light). It shows **decks** (short chains of cards: text, poems, comics, engravings, oracles and small games paced for e-paper) and a **Library** of long reads. Everything on screen is a Lua script on the SD card, so the phone app or the web console that inky serves can change the UI and behaviour without reflashing. Since firmware 3 the firmware itself updates over Wi-Fi too, with automatic rollback.
 
-> **Status:** v2 runs in the simulator, where CI tests every deck and game. **It has not run on the device yet.** Gen 1 (native C++ apps) works on the device and is kept as a fallback image.
+> **Status:** v2 runs on the X4 Pro. v3 adds updates over Wi-Fi and the web console. CI tests v3 in the simulator, including installing and rolling back updates, but it hasn't been flashed to the device yet. Gen 1 (native C++ apps) is kept as a fallback image.
 
 ## Start here
 
@@ -10,6 +10,7 @@ A late-night reading device built on the **Xteink X4 Pro** (ESP32-S3, 8 MB PSRAM
 |---|---|
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Flash, pair the phone, sync decks, add new content each week, recover. |
 | [docs/DECK_FORMAT.md](docs/DECK_FORMAT.md) | How to write a deck. Paste it into Claude to have it write one. |
+| [docs/UPDATES.md](docs/UPDATES.md) | Updates over Wi-Fi (system packages and firmware), the web console, trials and rollback. |
 | [docs/PLATFORM.md](docs/PLATFORM.md) | How the platform fits together: SD layout, boot, refresh modes, stability, the phone API, the simulator. |
 | [docs/LUA_API.md](docs/LUA_API.md) | Every Lua function, the shell libraries, and how to write a card type or a game. |
 | [docs/LOGGING.md](docs/LOGGING.md) | Logs, crash reports, safe mode. |
@@ -30,12 +31,15 @@ A late-night reading device built on the **Xteink X4 Pro** (ESP32-S3, 8 MB PSRAM
 ## Layout
 
 ```
-firmware/src/core   C++ core: Lua VM (memory cap, watchdog), logging + crash ring, VFS, safe mode, HTTP API
+firmware/src/core   C++ core: Lua VM (memory cap, watchdog), logging + crash ring, layered VFS, safe mode, HTTP API,
+                    updater (system packages, firmware OTA with trial and rollback), /rescue page
 firmware/src/hal    esp32/ (X4 Pro: UC8279 panel, GT911 touch, buttons, SD, RTC, gauge, light) and sim/
-firmware/lua/sys    the shell: boot, home, library, reader, deck viewer, settings, log; cards/, play/, lib/, fonts/
+firmware/lua/sys    the shell: boot, home, library, reader, deck viewer, settings, update, log; cards/, play/, lib/, fonts/
+firmware/lua/web    the web console inky serves (status, updates, live screen, files, log, Lua, settings)
 firmware/sim        headless simulator, scripted tours and play tests
 decks/              deck sources (.deck.md), compiled by CI into the deck feed
-tools/              deckc.py (decks), inkimg.py (dithering), mkfont.py (fonts), decktour.py (contact sheets)
+tools/              deckc.py (decks), inkimg.py (dithering), mkfont.py (fonts), decktour.py (contact sheets),
+                    mksyspkg.py + mkupdate.py (update packages and manifest)
 android/            companion app: pairing, Wi-Fi, deck sync, books, file editor, log, screen, Lua console
 flasher/            browser flasher (Web Serial): backup, flash, monitor, bring-up wizard
 ```
@@ -46,7 +50,8 @@ Every push builds:
 - the 16 MB and 8 MB firmware, the gen-1 fallback and the probe;
 - the Android APK;
 - the decks;
-- a simulator run with screenshots of every deck page and the game play tests.
+- the over-the-air update files (app images, system package, manifest);
+- a simulator run with screenshots of every deck page, the game play tests and the update tests.
 
 Pushes to `main`, and a weekly Monday run, deploy the flasher and the deck feed to GitHub Pages: https://fuzzhawk.github.io/inky/
 

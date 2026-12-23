@@ -1,4 +1,5 @@
 #include "vm.h"
+#include <stdlib.h>
 #include "log.h"
 #include "vfs.h"
 #include "settings.h"
@@ -120,6 +121,7 @@ int l_dofile(lua_State* L) {
 
 lua_State* L() { return g_L; }
 bool running() { return g_L != nullptr; }
+bool busy() { return g_inStep; }
 bool faulted() { return g_faulted; }
 std::string lastError() { return g_lastError; }
 uint32_t errorCount() { return g_errors; }
@@ -176,6 +178,39 @@ bool sleepHook() {
   if (!g_L) return false;
   if (lua_getglobal(g_L, "inky_sleep") != LUA_TFUNCTION) { lua_pop(g_L, 1); return false; }
   return pcallTop(0, 0, "sleep screen");
+}
+bool http(const std::string& method, const std::string& path, const std::string& query, const std::string& body, HttpOut& out) {
+  if (!g_L) { out.status = 503; out.body = "the script runtime is not running (safe mode?)"; return true; }
+  if (lua_getglobal(g_L, "inky_http") != LUA_TFUNCTION) { lua_pop(g_L, 1); return false; }
+  int top = lua_gettop(g_L) - 1;
+  lua_createtable(g_L, 0, 5);
+  lua_pushstring(g_L, method.c_str()); lua_setfield(g_L, -2, "method");
+  lua_pushstring(g_L, path.c_str()); lua_setfield(g_L, -2, "path");
+  lua_pushstring(g_L, query.c_str()); lua_setfield(g_L, -2, "query");
+  lua_pushlstring(g_L, body.data(), body.size()); lua_setfield(g_L, -2, "body");
+  lua_newtable(g_L);   // params: the query string decoded
+  size_t i = 0;
+  while (i < query.size()) {
+    size_t a = query.find('&', i); if (a == std::string::npos) a = query.size();
+    std::string kv = query.substr(i, a - i), k = kv, v; size_t eq = kv.find('=');
+    if (eq != std::string::npos) { k = kv.substr(0, eq); v = kv.substr(eq + 1); }
+    auto dec = [](const std::string& s) { std::string o; for (size_t j = 0; j < s.size(); j++) {
+      if (s[j] == '+') o += ' '; else if (s[j] == '%' && j + 2 < s.size()) { o += (char)strtol(s.substr(j + 1, 2).c_str(), nullptr, 16); j += 2; } else o += s[j]; } return o; };
+    if (!k.empty() && k != "token") { lua_pushstring(g_L, dec(v).c_str()); lua_setfield(g_L, -2, dec(k).c_str()); }
+    i = a + 1;
+  }
+  lua_setfield(g_L, -2, "params");
+  if (!pcallTop(1, 3, "web route")) { out.status = 500; out.body = g_lastError; lua_settop(g_L, top); return true; }
+  if (lua_istable(g_L, top + 1)) {
+    lua_getglobal(g_L, "json"); lua_getfield(g_L, -1, "encode"); lua_pushvalue(g_L, top + 1);
+    if (lua_pcall(g_L, 1, 1, 0) == LUA_OK) { lua_replace(g_L, top + 1); out.type = "application/json"; } else lua_pop(g_L, 1);
+    lua_pop(g_L, 1);
+  }
+  if (lua_isnil(g_L, top + 1)) { out.status = 404; out.body = "no route for " + path; }
+  else { size_t l; const char* p = luaL_tolstring(g_L, top + 1, &l); out.body.assign(p, l); lua_pop(g_L, 1); }
+  if (lua_isinteger(g_L, top + 2)) out.status = (int)lua_tointeger(g_L, top + 2);
+  if (lua_isstring(g_L, top + 3)) out.type = lua_tostring(g_L, top + 3);
+  lua_settop(g_L, top); return true;
 }
 std::string eval(const std::string& code) {
   if (!g_L) return "error: script runtime is not running (safe mode?)";

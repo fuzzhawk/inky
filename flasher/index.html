@@ -51,6 +51,16 @@
     <button class="danger" id="bErase" disabled>Erase flash</button>
   </section>
   <section class="card">
+    <h2>Updates over Wi-Fi</h2>
+    <p>Once inky runs firmware 3 or later it never needs this page again: updates install over Wi-Fi and go back by themselves if they fail.</p>
+    <ul>
+      <li><b>On inky:</b> Settings &rarr; Software update (on your home Wi-Fi).</li>
+      <li><b>In a browser:</b> join inky's Wi-Fi (Settings &rarr; Phone link), open <code>http://192.168.4.1/</code> and use Update. <code>/rescue</code> always works, even if the console is broken.</li>
+      <li><b>In the phone app:</b> Updates.</li>
+    </ul>
+    <p id="upd" class="muted">Latest update files: <a href="update/manifest.json">update/manifest.json</a></p>
+  </section>
+  <section class="card">
     <h2>Progress</h2>
     <div id="phase" class="muted">Idle</div><progress id="prog" value="0" max="1"></progress>
     <pre id="log"></pre>
@@ -91,4 +101,11 @@
 </div>
 </main>
 <script type="module" src="app.js?v=__V__"></script>
+<script>
+fetch("update/manifest.json", {cache: "no-store"}).then(r => r.json()).then(m => {
+  const kb = (n) => Math.round(n / 1024) + " KB", li = (e, what) => `<a href="update/${e.file}" download>${e.file}</a> (${what}, ${kb(e.size)})`;
+  document.getElementById("upd").innerHTML = `Latest: r${m.seq} (${m.build}, ${m.date}). ` + li(m.system, "system package") + " &middot; " +
+    Object.keys(m.firmware).map((v) => li(m.firmware[v], "firmware for " + v)).join(" &middot; ") + ' &middot; <a href="update/manifest.json">manifest</a>';
+}).catch(() => {});
+</script>
 </body></html>

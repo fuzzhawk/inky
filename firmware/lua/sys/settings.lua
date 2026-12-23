@@ -11,6 +11,7 @@ local rows = {
 }
 local actions = {
   {"Phone link (Wi-Fi)", function() app.push(require("phone").new()) end},
+  {"Software update", function() app.push(require("update").new()) end},
   {"Log", function() app.push(require("logview").new()) end},
   {"About this device", function() app.push(M.about()) end},
   {"Reload scripts", function() sys.reload() end},
@@ -69,6 +70,7 @@ function M.about()
     local pct, chg = sys.battery()
     local lines = {
       "inky " .. table.concat({sys.version()}, " \u{00B7} build "),
+      (function() local u = sys.update(); return "system " .. u.system.version .. " r" .. u.system.seq .. (u.system.source == "package" and (" (package " .. u.system.id .. ")") or " (built in)") .. " \u{00B7} API " .. u.api end)(),
       "battery " .. pct .. "%" .. (chg and " (charging)" or ""),
       "up " .. st.uptime .. " s \u{00B7} boot #" .. st.boots .. " \u{00B7} last reset: " .. st.reset,
       string.format("scripts %d KB (peak %d, cap %d)", used // 1024, peak // 1024, limit // 1024),

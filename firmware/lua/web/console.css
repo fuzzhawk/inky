@@ -1,0 +1,30 @@
+:root{--ink:#14120e;--paper:#f4f1ea;--line:#b9b2a3;--muted:#6b665c}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 Georgia,"Iowan Old Style",serif;background:var(--paper);color:var(--ink)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 16px;border-bottom:2px solid var(--ink);background:#fff}
+header h1{margin:0;font-size:24px;letter-spacing:.06em}
+nav a{color:var(--ink);text-decoration:none;padding:4px 9px;border-radius:6px;font-family:system-ui,sans-serif;font-size:14px}
+nav a.on{background:var(--ink);color:#fff}
+#dev{margin-left:auto;font:13px system-ui,sans-serif;color:var(--muted)}
+main{max-width:1060px;margin:0 auto;padding:14px}
+.card{background:#fff;border:1.5px solid var(--ink);border-radius:10px;padding:12px 16px;margin:0 0 14px}
+.card h2{margin:0 0 8px;font-size:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-bottom:14px}
+.grid .card{margin:0}.grid b{display:block;font-size:17px}
+.page{display:none}.page.on{display:block}.hidden{display:none!important}
+button,select,input{font:14px system-ui,sans-serif}
+button{padding:6px 12px;border:1.5px solid var(--ink);border-radius:7px;background:#fff;color:var(--ink);cursor:pointer;margin:2px 0}
+button:hover{background:var(--ink);color:#fff}
+input,select,textarea{border:1.5px solid var(--line);border-radius:6px;padding:5px 7px;background:#fff}
+textarea{width:100%;min-height:220px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace}
+pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.4 ui-monospace,Menlo,Consolas,monospace;background:#faf8f3;border:1px solid var(--line);padding:8px;max-height:65vh;overflow:auto;margin:0}
+table{border-collapse:collapse;width:100%;font:14px system-ui,sans-serif}
+td,th{border-bottom:1px solid #e3ded2;padding:4px 6px;text-align:left;vertical-align:top}
+td.n{text-align:right;color:var(--muted);white-space:nowrap}
+.muted{color:var(--muted)}.err{color:#a01010}.ok{color:#11602a}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--muted)}
+.screenwrap{display:flex;flex-wrap:wrap;gap:18px}.screenwrap img{border:2px solid var(--ink);border-radius:6px;width:360px;height:600px;cursor:crosshair;background:#eee;image-rendering:pixelated}
+.side{flex:1;min-width:220px}progress{width:100%}
+a.link{color:var(--ink);cursor:pointer;text-decoration:underline}
+footer{text-align:center;font:12px system-ui,sans-serif;padding:10px}
+@media (max-width:560px){.screenwrap img{width:100%;height:auto}}

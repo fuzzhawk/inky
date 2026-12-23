@@ -143,6 +143,15 @@
 <!-- TOOLS ----------------------------------------------------------------------------------------------- -->
 <section id="s-tools">
   <div class="card">
+    <h2>Updates</h2>
+    <p class="small" id="updState">Connect to inky to see what it runs.</p>
+    <p><button class="p" onclick="checkUpdates()">Check for updates</button><button onclick="Native.pick('update')">Install a file…</button><button onclick="openConsole()">Web console</button></p>
+    <div class="bar" id="updBar" style="display:none"><i></i></div>
+    <p class="small" id="updMsg"></p>
+    <p class="dim small">The phone downloads over mobile data while it stays on inky's Wi-Fi, then sends the file to inky. Firmware and system both run on trial on inky and go back by themselves if they fail.</p>
+    <p><button onclick="updRollback('system')">Previous system</button><button onclick="updRollback('factory')">Firmware's own system</button><button class="bad" onclick="updRollback('firmware')">Previous firmware</button></p>
+  </div>
+  <div class="card">
     <h2>Screen</h2>
     <img id="screenImg" alt="" onclick="tapScreen(event)">
     <p><button class="p" onclick="loadScreen()">Capture</button><button onclick="sendBtn('prev')">‹ Prev</button><button onclick="sendBtn('next')">Next ›</button><button onclick="sendBtn('home')">Home</button></p>
@@ -224,7 +233,7 @@ function show(tab) {
   if (tab === "library") loadBooks();
   if (tab === "files") loadDir(S.cwd);
   if (tab === "log") { resetLog(); S.logTimer = setInterval(pollLog, 3000); }
-  if (tab === "tools") { loadSettings(); }
+  if (tab === "tools") { loadSettings(); loadUpdState(); }
 }
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => show(b.dataset.s)));
 
@@ -402,7 +411,67 @@ async function loadBooks() {
   } catch (e) { $("books").innerHTML = `<li class="small">${esc(e.message)}</li>`; }
 }
 async function delBook(name, dir) { if (!confirm(`Delete "${name}" from inky?`)) return; await req("DELETE", `/api/file?path=${qp("books/" + name)}${dir ? "&tree=1" : ""}`); loadBooks(); }
+
+// ---------------- updates (docs/UPDATES.md) ----------------
+const DEFAULT_UPDATES = "https://fuzzhawk.github.io/inky/update/manifest.json";
+let updStatus = null;
+async function loadUpdState() {
+  try {
+    const s = updStatus = await getJson("/api/update"), f = s.firmware, y = s.system;
+    $("updState").textContent = `Firmware ${f.version} r${f.seq} (${f.variant})${f.trial_boots >= 0 ? " · on trial" : ""} · system ${y.version} r${y.seq} ` +
+      (y.source === "package" ? "(installed package)" : "(built in)") + (s.trial ? " · on trial" : "") + (s.overrides ? ` · ${s.overrides} override file(s)` : "") + (s.note ? " · " + s.note : "");
+  } catch (e) { $("updState").textContent = e.message; }
+}
+function updPlan(s, m) {   // same rule as inky's sys/update.lua
+  const f = s.firmware, fw = m.firmware && m.firmware[f.variant];
+  if (fw && m.native && m.native !== f.native && m.seq > f.seq) return ["firmware", fw];
+  if ((m.api || 0) > s.api) return [null, null, "the new system needs newer firmware, but none is published for " + f.variant];
+  if (m.system && m.seq > s.system.seq) return ["system", m.system];
+  return [null, null, `inky is up to date (r${s.system.seq})`];
+}
+async function checkUpdates() {
+  if (!S.token) { toast("Connect to inky first."); return; }
+  const url = localStorage.updates || DEFAULT_UPDATES; $("updMsg").textContent = "Checking…";
+  try {
+    if (!updStatus) await loadUpdState();
+    const r = await call((id) => Native.http(id, "GET", url + "?t=" + Date.now(), "", ""));
+    if (r.status !== 200) throw new Error(r.status === -1 ? "no internet on this phone right now" : "HTTP " + r.status);
+    const m = JSON.parse(r.body), [kind, file, why] = updPlan(updStatus, m);
+    if (!kind) { $("updMsg").textContent = why; return; }
+    if (!confirm(`Install ${kind} r${m.seq} (${m.date}${m.notes ? ", " + m.notes : ""}, ${Math.round(file.size / 1024)} KB)?`)) { $("updMsg").textContent = `${kind} r${m.seq} is available.`; return; }
+    $("updMsg").textContent = `Downloading ${file.file}…`;
+    const d = await call((id) => Native.fetch(id, new URL(file.file, url).href));
+    if (d.status !== 200) throw new Error("download failed: " + (d.status === -1 ? d.path : "HTTP " + d.status));
+    await sendUpdate(d.path, file.file, file.sha256);
+  } catch (e) { $("updMsg").textContent = e.message; }
+}
+async function sendUpdate(local, name, sha) {
+  const zip = /\.zip$/i.test(name), bar = $("updBar"); bar.style.display = "block"; bar.firstElementChild.style.width = "0";
+  const url = S.base + (zip ? "/api/update/system" : "/api/update/firmware") + (sha ? "?sha256=" + sha : "");
+  $("updMsg").textContent = `Sending ${name} to inky…`;
+  const r = await call((id) => { progressFns[id] = (p) => { bar.firstElementChild.style.width = p + "%"; if (p >= 100) $("updMsg").textContent = "inky is checking it…"; }; Native.postFile(id, local, url, S.token, true); });
+  bar.style.display = "none";
+  let body = r.body; try { body = JSON.parse(r.body); } catch (e) { /* text */ }
+  if (r.status !== 200) { $("updMsg").textContent = "inky refused it: " + ((body && body.error) || r.body); return; }
+  await note(`installed ${name}`);
+  if (zip) { $("updMsg").textContent = `Installed system ${body.version}; inky is starting it.`; setTimeout(loadUpdState, 4000); return; }
+  $("updMsg").textContent = "Firmware accepted; inky is restarting into it…";
+  await new Promise((res) => setTimeout(res, 8000));
+  for (let i = 0; i < 30; i++) {
+    const g = await get("/api/info");
+    if (g.status === 200) { const i2 = JSON.parse(g.body); $("updMsg").textContent = `inky is back: firmware ${i2.version} (${i2.build}), system ${i2.system}.`; loadUpdState(); return; }
+    await new Promise((res) => setTimeout(res, 3000));
+  }
+  $("updMsg").textContent = "inky hasn't come back yet. Open its Phone link page again, then Find inky.";
+}
+async function updRollback(what) {
+  const msg = { system: "Go back to the previous system?", factory: "Use the system built into the firmware?", firmware: "Restart inky into its previous firmware?" }[what];
+  if (!confirm(msg)) return;
+  const r = await post("/api/update/rollback?what=" + what); toast(r.status === 200 ? "done" : r.body, 4000); setTimeout(loadUpdState, 2500);
+}
+function openConsole() { if (!S.base) { toast("Connect to inky first."); return; } Native.openUrl(S.base + "/"); }
 window.onPicked = async (kind, name, files) => {
+  if (kind === "update") { if (!S.token) { toast("Connect to inky first."); Native.deleteLocal(files[0].local); return; } show("tools"); sendUpdate(files[0].local, name, ""); return; }
   if (!S.token) { toast("Connect to inky first, then send the file again."); files.forEach((f) => Native.deleteLocal(f.local)); return; }
   const folder = kind === "file" ? S.cwd : "books";
   if (kind === "file") show("files"); else if (S.tab !== "library") show("library");

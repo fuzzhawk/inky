@@ -4,6 +4,7 @@
 #include "vfs.h"
 #include "settings.h"
 #include "font.h"
+#include "update.h"
 #include <mutex>
 #include <deque>
 #include <condition_variable>
@@ -17,6 +18,7 @@ namespace {
 Canvas* g_screen = nullptr;
 uint32_t g_lastPush = 0, g_pushes[4] = {0}, g_wakeAt = 0, g_lastInput = 0, g_lastHealth = 0;
 bool g_wakeSet = true, g_afterGray = false, g_reload = false, g_sleep = false, g_safe = false, g_stable = false;
+std::string g_restartWhy, g_safeReq; uint32_t g_restartAt = 0;
 std::string g_safeReason;
 std::vector<UiEvent> g_injected; std::mutex g_injMu;
 
@@ -86,7 +88,7 @@ void timedGestures(std::vector<UiEvent>& out) {
 
 // ---- safe mode (native, factory font only) ----
 int g_sel = 0, g_logPage = -1, g_itemsTop = 430; bool g_safeDirty = true;
-const char* SAFE_ITEMS[] = {"Retry scripts", "Run factory scripts", "Restore factory scripts", "Wi-Fi: let the phone fix it", "Show log", "Restart device"};
+const char* SAFE_ITEMS[] = {"Retry scripts", "Run factory scripts", "Back to the factory system", "Wi-Fi: phone or web console", "Show log", "Restart device"};
 const int SAFE_N = 6;
 void safeDraw() {
   Canvas& c = *g_screen; c.clear(); const Font& f = fonts::ui(); TextStyle st; st.font = &f; st.width = 440;
@@ -101,7 +103,7 @@ void safeDraw() {
   int y = 80; TextStyle r = st; r.maxLines = 9; y += c.text("Scripts stopped: " + g_safeReason, 20, y, r).second + 14;
   std::string crash = logx::crashText(); if (!crash.empty()) { TextStyle k = st; k.maxLines = 5; y += c.text(crash, 20, y, k).second + 10; }
   if (serverRunning()) {
-    y += c.text("Phone: open the inky app. Device " + serverAddress() + (apMode() ? "  (join Wi-Fi \"inky-setup\")" : "") + "\nPairing code: " + pairingCode(), 20, y, st).second + 10;
+    y += c.text("Phone app, or a browser at http://" + serverAddress() + "/rescue" + (apMode() ? "  (join Wi-Fi \"inky-setup\")" : "") + "\nPairing code: " + pairingCode(), 20, y, st).second + 10;
   }
   y = std::max(y, 430); y = std::min(y, 800 - 40 - SAFE_N * 58); g_itemsTop = y;
   for (int i = 0; i < SAFE_N; i++) {
@@ -116,7 +118,7 @@ void safeActivate(int i) {
   switch (i) {
     case 0: vfs::factoryOnly(false); g_reload = true; break;
     case 1: vfs::factoryOnly(true); g_reload = true; break;
-    case 2: vfs::restoreFactory("sys/"); vfs::factoryOnly(false); g_reload = true; break;
+    case 2: vfs::restoreFactory("sys/"); vfs::restoreFactory("web/"); upd::useFactory(); vfs::factoryOnly(false); g_reload = true; break;
     case 3: serverStart(); break;
     case 4: g_logPage = 0; break;
     case 5: logx::flush(); hal::restart(); break;
@@ -145,6 +147,13 @@ void drawFallbackSleep() {
   Canvas& c = *g_screen; c.clear(); TextStyle st; st.font = &fonts::ui(); st.width = SCREEN_W; st.align = 1;
   c.text("inky is asleep\npress the power button to wake", 0, 380, st); show(Refresh::Full);
 }
+// start the scripts; a package on trial that fails to start is rolled back and the start retried
+bool startScripts() {
+  upd::prepare();
+  std::string err; if (vm::start(&err)) return true;
+  if (upd::failed(err) && vm::start(&err)) return true;
+  enterSafeMode(err); return false;
+}
 void health() {
   LOGI("health", "uptime %us, heap %u KB, psram %u KB, lua %u/%u KB (peak %u), battery %d%%, errors %u, pushes F%u P%u X%u G%u",
        (unsigned)(hal::millis() / 1000), (unsigned)(hal::freeHeap() / 1024), (unsigned)(hal::freePsram() / 1024), (unsigned)(vm::memUsed() / 1024),
@@ -171,7 +180,10 @@ void show(Refresh m) {
 void requestReload() { g_reload = true; }
 void requestSleep() { g_sleep = true; }
 bool safeMode() { return g_safe; }
+void restartSoon(const std::string& why) { g_restartWhy = why; g_restartAt = hal::millis() + 1500; }
 void enterSafeMode(const std::string& reason) {
+  if (vm::busy()) { if (g_safeReq.empty()) g_safeReq = reason; return; }   // a script asked: stop it once its call has returned
+  if (!g_safe && vm::running() && upd::failed(reason)) { vm::stop(); g_reload = true; return; }   // a new system on trial: go back instead
   LOGE("safe", "entering safe mode: %s", reason.c_str());
   vm::stop(); g_safe = true; g_safeReason = reason; g_sel = 0; g_logPage = -1; g_safeDirty = true;
 }
@@ -205,7 +217,7 @@ void init(int crashStreak) {
   if (crashStreak >= 3) { enterSafeMode("the device crashed " + std::to_string(crashStreak) + " times in a row"); return; }
   if (prevHeld) { enterSafeMode("Previous page was held at start-up"); return; }
   if (!hal::sdMounted()) LOGW("rt", "no SD card: running from factory files, nothing can be saved");
-  std::string err; if (!vm::start(&err)) enterSafeMode(err);
+  startScripts();
 }
 
 void step() {
@@ -217,7 +229,7 @@ void step() {
   serverPoll();
   if (g_reload) {
     g_reload = false; g_safe = false; g_safeDirty = true;
-    std::string err; if (!vm::start(&err)) enterSafeMode(err);
+    startScripts();
     g_wakeSet = true; g_wakeAt = hal::millis();
   }
   uint32_t now = hal::millis();
@@ -230,6 +242,7 @@ void step() {
     }
     if (vm::faulted()) enterSafeMode(vm::lastError());
   }
+  if (!g_safeReq.empty()) { std::string r; r.swap(g_safeReq); enterSafeMode(r); }
   int sleepMin = settings::getInt("sleep_min", 20);
   if (sleepMin > 0 && idleMs() > (uint32_t)sleepMin * 60000u && !serverRunning()) { LOGI("rt", "idle for %d min", sleepMin); g_sleep = true; }
   if (g_sleep) {
@@ -238,6 +251,12 @@ void step() {
     serverStop(); logx::flush(); hal::deepSleep();
     g_lastInput = hal::millis(); inject("wake", 0, 0, "");   // simulator only: on the device deepSleep does not return
   }
+  if (g_restartAt && (int32_t)(hal::millis() - g_restartAt) >= 0) {
+    Canvas& c = *g_screen; c.clear(); TextStyle t; t.font = &fonts::ui(); t.width = SCREEN_W - 60; t.align = 1;
+    c.text(g_restartWhy + "\n\nrestarting\u2026", 30, 360, t); show(Refresh::Full);
+    LOGW("rt", "restarting: %s", g_restartWhy.c_str()); logx::flush(); g_restartAt = 0; hal::restart();
+  }
+  upd::tick(vm::running() && !g_safe && !vm::faulted(), g_pushes[0] + g_pushes[1] + g_pushes[2] + g_pushes[3] > 0);
   logx::pump();
   if (!g_stable && hal::millis() > 60000) { g_stable = true; logx::markStable(); LOGI("rt", "stable: crash streak cleared"); }
   if (hal::millis() - g_lastHealth > 600000 || !g_lastHealth) { g_lastHealth = hal::millis() | 1; health(); }

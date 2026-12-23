@@ -3,9 +3,12 @@
 #include "runtime.h"
 #include "httpd.h"
 #include "vm.h"
+#include "version.h"
 #include "vfs.h"
 #include "log.h"
 #include "settings.h"
+#include "update.h"
+#include "rescue_page.h"
 #include "../hal/hal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,10 +17,6 @@
 #include <errno.h>
 #include <string.h>
 
-#ifndef INKY_BUILD
-#define INKY_BUILD ""
-#endif
-#define INKY_VERSION "2.0.0"
 
 namespace rt {
 namespace {
@@ -31,8 +30,39 @@ std::string info() {
            (unsigned)(hal::millis() / 1000), (unsigned)(vm::memUsed() / 1024), (unsigned)(vm::memPeak() / 1024), (unsigned)(vm::memLimit() / 1024),
            (unsigned)(hal::freeHeap() / 1024), (unsigned)(hal::freePsram() / 1024), (unsigned)(logx::count(logx::Error) + logx::count(logx::Fatal)),
            (unsigned)logx::count(logx::Warn), (unsigned)vm::errorCount(), hal::grayCapable() ? "true" : "false", hal::sdMounted() ? "true" : "false");
-  return b;
+  std::string o = b; o.pop_back();
+  upd::System sy = upd::activeSystem();
+  o += ",\"api\":" + std::to_string(INKY_API) + ",\"variant\":" + j(INKY_VARIANT) + ",\"system\":" + j(sy.version + " r" + std::to_string(sy.seq)) +
+       ",\"system_source\":" + j(sy.source) + ",\"console\":true}";
+  return o;
 }
+std::string urlDecode(const std::string& s) {
+  std::string o; for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '%' && i + 2 < s.size()) { o += (char)strtol(s.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; } else o += s[i]; }
+  return o;
+}
+const char* mimeOf(const std::string& e) {
+  if (e == "html" || e == "htm") return "text/html; charset=utf-8"; if (e == "js") return "text/javascript; charset=utf-8";
+  if (e == "css") return "text/css; charset=utf-8"; if (e == "json") return "application/json"; if (e == "svg") return "image/svg+xml";
+  if (e == "png") return "image/png"; if (e == "ico") return "image/x-icon"; if (e == "txt" || e == "lua" || e == "md") return "text/plain; charset=utf-8";
+  return "application/octet-stream";
+}
+// the web console: files under web/ (system package, else the factory copy); /rescue is built in
+void serveStatic(HttpReq& rq, HttpRes& rs) {
+  std::string P = urlDecode(rq.path);
+  if (rq.method != "GET" && rq.method != "HEAD") { rs.status = 404; rs.body = "{\"error\":\"no such endpoint\"}"; return; }
+  if (P == "/rescue" || P == "/rescue.html") { rs.type = "text/html; charset=utf-8"; rs.body = kRescuePage; return; }
+  std::string rel = "web" + P; if (rel.back() == '/') rel += "index.html";
+  if (vfs::valid(rel) && vfs::isDir(rel)) rel += "/index.html";
+  rs.headers = "Cache-Control: no-cache\r\n"; rs.type = mimeOf(vfs::ext(rel));
+  if (vfs::valid(rel)) {
+    std::string at = vfs::locate(rel); if (!at.empty()) { rs.fileToSend = at; return; }
+    if (vfs::read(rel, rs.body, 4u << 20)) return;
+  }
+  if (P == "/" || P == "/index.html") { rs.type = "text/html; charset=utf-8"; rs.body = kRescuePage; return; }
+  rs.status = 404; rs.type = "text/plain; charset=utf-8"; rs.body = "not found: " + P;
+}
+std::string backupName() { char b[48]; time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); strftime(b, sizeof b, "backup/overrides-%Y%m%d-%H%M%S", &tm); return b; }
 std::string bmp(const Canvas& c) {
   int w = c.width(), h = c.height(); uint32_t pal = 256 * 4, off = 14 + 40 + pal, size = off + (uint32_t)w * h;
   std::string o(off, '\0'); auto p32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; i++) o[at + i] = (char)(v >> (8 * i)); };
@@ -43,6 +73,7 @@ std::string bmp(const Canvas& c) {
 }
 void route(HttpReq& rq, HttpRes& rs) {
   const std::string& P = rq.path;
+  if (P.compare(0, 5, "/api/") != 0 && P.compare(0, 3, "/x/") != 0) { serveStatic(rq, rs); return; }
   if (P == "/api/info") { rs.body = info(); return; }
   if (P == "/api/pair" && rq.method == "POST") {
     std::string body; rq.readBody(body, 64); while (!body.empty() && isspace((unsigned char)body.back())) body.pop_back();
@@ -62,6 +93,59 @@ void route(HttpReq& rq, HttpRes& rs) {
   std::string path = rq.param("path");
   if (!vfs::valid(path)) { rs.status = 400; rs.body = "{\"error\":\"bad path\"}"; return; }
 
+  // ---- updates (update.h)
+  if (P == "/api/update" && rq.method == "GET") { std::string out; onMain([&] { out = upd::statusJson(); }); rs.body = out; return; }
+  if (P == "/api/update/system" && rq.method == "POST") {
+    if (!hal::sdMounted()) { rs.status = 400; rs.body = "{\"error\":\"no SD card: a system package needs the card\"}"; return; }
+    vfs::mkdirs("update"); std::string a = vfs::abs("update/system.zip"), tmp = a + ".part";
+    FILE* f = fopen(tmp.c_str(), "wb"); if (!f) { rs.status = 500; rs.body = "{\"error\":\"cannot write on the SD card\"}"; return; }
+    long got = 0; Sha256 h; bool ok = rq.streamBody([&](const char* d, size_t n) { got += n; h.update(d, n); return fwrite(d, 1, n, f) == n; });
+    fclose(f);
+    if (!ok || got != rq.contentLength) { remove(tmp.c_str()); rs.status = 400; rs.body = "{\"error\":\"upload interrupted\"}"; return; }
+    std::string want = rq.param("sha256"), sum = h.hex();
+    if (!want.empty() && want != sum) { remove(tmp.c_str()); rs.status = 400; rs.body = "{\"error\":\"checksum mismatch: the file is damaged\"}"; return; }
+    remove(a.c_str()); rename(tmp.c_str(), a.c_str());
+    LOGI("update", "received a system package (%ld KB)", got / 1024);
+    std::string id, msg; bool st = upd::stage(a, &id, &msg); remove(a.c_str());
+    if (!st) { LOGW("update", "system package refused: %s", msg.c_str()); rs.status = 400; rs.body = "{\"error\":" + j(msg) + "}"; return; }
+    bool keep = rq.param("keep_overrides") == "1";
+    onMain([&] { upd::activate(id, keep); requestReload(); });
+    rs.body = "{\"ok\":true,\"id\":" + j(id) + ",\"version\":" + j(msg) + "}"; return;
+  }
+  if (P == "/api/update/firmware" && rq.method == "POST") {
+    upd::FirmwareWriter w; std::string err;
+    if (!w.begin(&err)) { rs.status = 500; rs.body = "{\"error\":" + j(err) + "}"; return; }
+    LOGI("update", "receiving firmware (%ld KB)", rq.contentLength / 1024);
+    long got = 0; bool ok = rq.streamBody([&](const char* d, size_t n) { got += n; return w.write((const uint8_t*)d, n, &err); });
+    if (ok && got != rq.contentLength) { ok = false; err = "upload interrupted"; }
+    if (!ok) { w.abort(); LOGW("update", "firmware refused: %s", err.c_str()); rs.status = 400; rs.body = "{\"error\":" + j(err) + "}"; return; }
+    if (!w.finish(rq.param("sha256"), rq.param("force") == "1", &err)) { LOGW("update", "firmware refused: %s", err.c_str()); rs.status = 400; rs.body = "{\"error\":" + j(err) + "}"; return; }
+    onMain([] { restartSoon("New firmware installed. It runs on trial: if it doesn't work, inky goes back to the old one by itself."); });
+    rs.body = "{\"ok\":true,\"restart\":true,\"variant\":" + j(w.variant) + ",\"api\":" + std::to_string(w.api) + ",\"sha256\":" + j(w.sha) + "}"; return;
+  }
+  if (P == "/api/update/rollback" && rq.method == "POST") {
+    std::string what = rq.param("what"), msg;
+    if (what == "firmware") {
+      std::string err; if (!hal::otaRollback(&err)) { rs.status = 409; rs.body = "{\"error\":" + j(err) + "}"; return; }
+      onMain([] { restartSoon("Going back to the previous firmware."); }); rs.body = "{\"ok\":true,\"restart\":true}"; return;
+    }
+    onMain([&] { if (what == "factory") { upd::useFactory(); msg = "using the firmware's own system"; } else upd::rollback(&msg); requestReload(); });
+    rs.body = "{\"ok\":true,\"message\":" + j(msg) + "}"; return;
+  }
+  if (P == "/api/update/overrides" && rq.method == "POST") {   // move single-file overrides aside so the system is used whole
+    int n = 0; std::string to = backupName(); onMain([&] { n = vfs::moveOverrides(to); requestReload(); });
+    rs.body = "{\"ok\":true,\"moved\":" + std::to_string(n) + ",\"to\":" + j(to) + "}"; return;
+  }
+  if (P == "/api/update/restart" && rq.method == "POST") { onMain([] { restartSoon("Restart requested from the web console."); }); rs.body = "{\"ok\":true}"; return; }
+  // ---- routes written in Lua (sys/lib/routes.lua): /x/...
+  if (P.compare(0, 3, "/x/") == 0) {
+    std::string body; if (rq.contentLength > 256 * 1024) { rs.status = 413; rs.body = "{\"error\":\"body too large (256 KB max)\"}"; return; }
+    rq.readBody(body, 256 * 1024);
+    vm::HttpOut o; bool handled = false;
+    if (!onMain([&] { handled = vm::http(rq.method, P, rq.query, body, o); }, 20000)) { rs.status = 503; rs.body = "{\"error\":\"the main loop is busy\"}"; return; }
+    if (!handled) { rs.status = 404; rs.body = "{\"error\":\"no script handles /x/ routes\"}"; return; }
+    rs.status = o.status; rs.type = o.type; rs.body.swap(o.body); return;
+  }
   if (P == "/api/log") {
     rs.type = "text/plain; charset=utf-8";
     rs.body = logx::text(strtoul(rq.param("since").c_str(), nullptr, 10), atoi(rq.param("level").c_str()), rq.param("max").empty() ? 400 : atoi(rq.param("max").c_str()));
@@ -71,13 +155,14 @@ void route(HttpReq& rq, HttpRes& rs) {
   if (P == "/api/files") {
     std::string b = "["; bool first = true;
     for (auto& e : vfs::list(path)) { if (!first) b += ","; first = false;
-      b += "{\"name\":" + j(e.name) + ",\"dir\":" + (e.dir ? "true" : "false") + ",\"size\":" + std::to_string(e.size) + ",\"factory\":" + (e.factory ? "true" : "false") + "}"; }
+      b += "{\"name\":" + j(e.name) + ",\"dir\":" + (e.dir ? "true" : "false") + ",\"size\":" + std::to_string(e.size) + ",\"factory\":" + (e.factory ? "true" : "false") +
+           ",\"layer\":" + std::to_string(e.layer) + "}"; }
     rs.body = b + "]"; return;
   }
   if (P == "/api/file") {
     if (rq.method == "GET") {
       rs.type = "application/octet-stream";
-      if (vfs::onSd(path)) { rs.fileToSend = vfs::abs(path); return; }
+      std::string at = vfs::locate(path); if (!at.empty() && !vfs::isDir(path)) { rs.fileToSend = at; return; }
       if (!vfs::read(path, rs.body)) { rs.status = 404; rs.type = "application/json"; rs.body = "{\"error\":\"not found\"}"; }
       return;
     }
@@ -121,7 +206,7 @@ void route(HttpReq& rq, HttpRes& rs) {
   }
   if (P == "/api/reload" && rq.method == "POST") { onMain([] { requestReload(); }); rs.body = "{\"ok\":true}"; LOGI("api", "reload requested"); return; }
   if (P == "/api/safe" && rq.method == "POST") { onMain([] { enterSafeMode("requested from the phone"); }); rs.body = "{\"ok\":true}"; return; }
-  if (P == "/api/factory-restore" && rq.method == "POST") { int n = 0; onMain([&] { n = vfs::restoreFactory("sys/"); requestReload(); }); rs.body = "{\"ok\":true,\"removed\":" + std::to_string(n) + "}"; return; }
+  if (P == "/api/factory-restore" && rq.method == "POST") { int n = 0; onMain([&] { n = vfs::restoreFactory("sys/") + vfs::restoreFactory("web/"); requestReload(); }); rs.body = "{\"ok\":true,\"removed\":" + std::to_string(n) + "}"; return; }
   if (P == "/api/screen") { std::string out; onMain([&] { out = bmp(screen()); }); rs.type = "image/bmp"; rs.body.swap(out); return; }
   if (P == "/api/input" && rq.method == "POST") { inject(rq.param("type"), atoi(rq.param("x").c_str()), atoi(rq.param("y").c_str()), rq.param("name")); rs.body = "{\"ok\":true}"; return; }
   if (P == "/api/settings") {

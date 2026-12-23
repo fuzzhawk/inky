@@ -1,0 +1,7 @@
+# driven by update.sh: the web server stays up while the script waits for the driver's phase files
+eval sys.set("wifi_mode", "own"); return net.serve(true)
+realwait-until 300000 fs.exists("phase-wait")
+# a healthy minute (virtual time) confirms the package on trial
+wait 65000
+eval fs.write("phase-waited", "1") return "waited"
+realwait-until 300000 fs.exists("test-done")

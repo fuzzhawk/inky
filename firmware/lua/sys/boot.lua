@@ -13,5 +13,8 @@ function inky_step(events, now) return app.step(events, now) end
 -- sleep screen: drawn just before deep sleep (full refresh, stays visible while off)
 function inky_sleep() require("sleep").draw() end
 
+-- web requests for /x/... (sys/lib/routes.lua)
+function inky_http(req) return require("routes").handle(req) end
+
 -- called by the core after a script error it caught (the shell also catches screen errors itself)
 function inky_error(msg) app.toast("\u{26A0} " .. msg, 6000) end

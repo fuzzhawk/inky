@@ -1,0 +1,18 @@
+# Settings > Software update: inky reads the manifest itself (home Wi-Fi), downloads and installs the system package
+eval net.wifi("home", "pw"); sys.set("wifi_mode", "home"); sys.set("update_url", "http://127.0.0.1:18122/manifest.json"); return "ok"
+expect require("update").plan({api = 3, firmware = {variant = "sim", native = "a", seq = 1}, system = {seq = 1}}, {seq = 2, native = "b", api = 3, firmware = {sim = {file = "f"}}, system = {file = "s"}}) == "firmware"
+expect require("update").plan({api = 3, firmware = {variant = "sim", native = "a", seq = 1}, system = {seq = 1}}, {seq = 2, native = "a", api = 3, firmware = {sim = {file = "f"}}, system = {file = "s"}}) == "system"
+expect require("update").plan({api = 3, firmware = {variant = "sim", native = "a", seq = 1}, system = {seq = 2}}, {seq = 2, native = "a", api = 3, system = {file = "s"}}) == nil
+eval require("app").push(require("update").new()) return "update screen"
+wait 500
+shot update-screen.png
+eval require("app").top():check() return require("app").top().kind
+expect require("app").top().kind == "system" and require("app").top().man.seq == 7
+wait 300
+shot update-offer.png
+eval require("app").top():install() return "downloading"
+realwait-until 60000 sys.update().system.seq == 7
+expect sys.update().system.id == "s7-srv" and sys.update().trial
+expect not fs.exists("update/system.zip")
+wait 1000
+shot update-done.png

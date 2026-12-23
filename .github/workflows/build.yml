@@ -25,7 +25,13 @@ jobs:
         run: "! grep -rn 'thread_local' firmware/src --include=*.cpp --include=*.h"
       - name: Build firmware (16 MB, 8 MB) and probe
         working-directory: firmware
-        run: INKY_BUILD=${GITHUB_SHA::7} pio run -e x4pro -e x4pro_8mb -e probe
+        # INKY_SEQ orders builds; INKY_NATIVE fingerprints the native sources, so a device only downloads new
+        # firmware when native code changed (otherwise just the system package; see docs/UPDATES.md)
+        run: |
+          export INKY_BUILD=${GITHUB_SHA::7} INKY_SEQ=${{ github.run_number }}
+          export INKY_NATIVE=$(cd .. && git ls-files -s firmware/src firmware/lib firmware/platformio.ini tools/pio_factory.py | sha256sum | cut -c1-12)
+          echo "INKY_NATIVE=$INKY_NATIVE" >> $GITHUB_ENV
+          pio run -e x4pro -e x4pro_8mb -e probe
       - name: Memory report and crash decode
         working-directory: firmware
         run: |
@@ -45,6 +51,15 @@ jobs:
           ls -la dist
       - uses: actions/upload-artifact@v4
         with: { name: inky-firmware, path: dist/*.bin }
+      - name: Over-the-air update files (app images, system package, manifest)
+        run: |
+          mkdir -p dist/update
+          cp firmware/.pio/build/x4pro/firmware.bin dist/update/inky-app-x4pro.bin
+          cp firmware/.pio/build/x4pro_8mb/firmware.bin dist/update/inky-app-x4pro_8mb.bin
+          python3 tools/mksyspkg.py firmware/lua dist/update/inky-system-r${{ github.run_number }}.zip --seq ${{ github.run_number }} --build ${GITHUB_SHA::7}
+          python3 tools/mkupdate.py dist/update --seq ${{ github.run_number }} --build ${GITHUB_SHA::7} --native "$INKY_NATIVE" --notes "$(git log -1 --format=%s)"
+      - uses: actions/upload-artifact@v4
+        with: { name: inky-update, path: dist/update }
 
   # gen 1 (native C++ apps, last good build f4a418a), kept flashable as a fallback
   firmware-gen1:
@@ -93,6 +108,8 @@ jobs:
             sim-out/*.png
             sim-out/*.log
             sim-out/tour.txt
+            sim-out/update.txt
+            sim-out/update/*.log
             sim-out/decks/*-sheet-*.png
             sim-out/decks/play*
 
@@ -118,6 +135,9 @@ jobs:
         with: { name: inky-firmware, path: site/firmware }
       - uses: actions/download-artifact@v4
         with: { name: inky-firmware-gen1, path: site/firmware }
+      - name: Over-the-air updates (site/update, read by inky, its web console and the phone app)
+        uses: actions/download-artifact@v4
+        with: { name: inky-update, path: site/update }
       - uses: actions/download-artifact@v4
         with: { name: inky-companion-apk, path: site/android }
       - name: The deck feed (site/decks, read by the phone app), as compiled and tested by the simulator job

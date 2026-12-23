@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>inky console</title><link rel="stylesheet" href="console.css"></head>
+<body>
+<header><h1>inky</h1><nav id="tabs">
+<a href="#home">Home</a><a href="#update">Update</a><a href="#screen">Screen</a><a href="#files">Files</a><a href="#log">Log</a><a href="#lua">Lua</a><a href="#settings">Settings</a>
+</nav><span id="dev"></span></header>
+<main>
+<section id="pair" class="card hidden"><h2>Pair with inky</h2>
+<p>Enter the 4-digit code shown on inky's Phone link page (or in safe mode).</p>
+<p><input id="paircode" inputmode="numeric" size="6" autocomplete="off"> <button id="pairbtn">Pair</button></p><p id="pairmsg" class="muted"></p></section>
+
+<section id="home" class="page"><div class="grid" id="homegrid"></div>
+<div class="card"><h2>Shell</h2><p id="shell" class="muted">…</p>
+<p><button data-post="/x/home">Go to the home page</button> <button data-post="/api/reload">Reload scripts</button>
+<button data-post="/api/safe" data-confirm="Stop the scripts and show safe mode?">Safe mode</button>
+<button data-post="/api/update/restart" data-confirm="Restart inky?">Restart</button></p>
+<p><input id="toast" placeholder="Show a message on inky" size="30"> <button id="toastbtn">Show</button></p></div>
+<div class="card"><h2>Decks</h2><div id="decks" class="muted">…</div></div></section>
+
+<section id="update" class="page">
+<div class="grid" id="upgrid"></div>
+<div class="card"><h2>Install from a file</h2>
+<p>A firmware image (<code>inky-app-*.bin</code>, or a whole <code>inky-*.bin</code> flash image) or a system package (<code>inky-system-*.zip</code>).
+Download them from the update page of the inky site, then choose one here.</p>
+<p><input type="file" id="upfile" accept=".bin,.zip"> <label><input type="checkbox" id="keepov"> keep single-file overrides</label></p>
+<p><button id="upbtn">Install</button></p><progress id="upprog" max="1" value="0" class="hidden"></progress><p id="upmsg"></p></div>
+<div class="card"><h2>Check online</h2>
+<p class="muted">Reads the update manifest from this browser's internet connection, then sends the file to inky. On inky's own Wi-Fi
+the computer usually has no internet: use a file instead, or Settings &rarr; Software update on inky while it is on your home Wi-Fi.</p>
+<p><input id="manurl" size="52"> <button id="checkbtn">Check</button></p><p id="checkmsg"></p></div>
+<div class="card"><h2>Go back</h2><p>
+<button data-post="/api/update/rollback?what=system" data-confirm="Go back to the previous system?">Previous system</button>
+<button data-post="/api/update/rollback?what=factory" data-confirm="Use the system built into the firmware?">Firmware's own system</button>
+<button data-post="/api/update/rollback?what=firmware" data-confirm="Restart into the other firmware slot?">Previous firmware</button>
+<button data-post="/api/update/overrides" data-confirm="Move all files in sys/ and web/ on the card into backup/?">Move overrides aside</button></p>
+<p class="muted">If this page ever breaks, <a href="/rescue">/rescue</a> is built into the firmware and can install updates too.</p></div>
+</section>
+
+<section id="screen" class="page"><div class="card screenwrap">
+<div><img id="shot" alt="inky's screen" width="240" height="400"></div>
+<div class="side"><p class="muted">Click the picture to tap there. Shift-click for a long press.</p>
+<p><button data-btn="prev">&#9650; Prev</button> <button data-btn="next">&#9660; Next</button></p>
+<p><button data-btn="home">Home</button> <button data-btn="power">Power</button></p>
+<p><button id="shotbtn">Refresh</button> <label><input type="checkbox" id="autoshot"> every 3 s</label></p>
+<p><button id="swl">&#8592; swipe</button> <button id="swr">swipe &#8594;</button></p></div></div></section>
+
+<section id="files" class="page"><div class="card"><h2 id="fpath">/</h2>
+<p><button id="fup">Up</button> <input type="file" id="ffile" multiple> <button id="fsend">Upload here</button> <button id="fmkdir">New folder</button>
+<progress id="fprog" max="1" value="0" class="hidden"></progress></p>
+<table id="flist"></table><p class="muted">card = a file on the SD card &middot; package = the installed system package &middot; factory = built into the firmware.
+Saving a system file writes an override on the card.</p></div>
+<div class="card hidden" id="editor"><h2 id="ename"></h2><textarea id="etext" spellcheck="false"></textarea>
+<p><button id="esave">Save</button> <button id="eclose">Close</button> <span id="emsg" class="muted"></span></p></div></section>
+
+<section id="log" class="page"><div class="card"><p>
+<select id="loglevel"><option value="0">debug</option><option value="1" selected>info</option><option value="2">warnings</option><option value="3">errors</option></select>
+<label><input type="checkbox" id="logpause"> pause</label> <button id="logclear">Clear view</button> <button id="logcrash">Last crash</button></p>
+<pre id="logtext"></pre></div></section>
+
+<section id="lua" class="page"><div class="card"><h2>Lua console</h2>
+<p class="muted">Runs in inky's script runtime (Ctrl+Enter). Expressions print their value; tables print as JSON.</p>
+<textarea id="code" spellcheck="false">return sys.update()</textarea>
+<p><button id="run">Run</button> <select id="examples"><option value="">examples…</option>
+<option>return require("app").top().name</option><option>return sys.stats()</option><option>return fs.list("decks")</option>
+<option>require("app").toast("hello from the console")</option><option>gfx.save("shots/now.ib", 2) return "saved"</option>
+<option>return require("routes").list</option></select></p><pre id="out"></pre></div></section>
+
+<section id="settings" class="page">
+<div class="card"><h2>Settings</h2><table id="setlist"></table>
+<p><input id="newkey" placeholder="key" size="14"> <input id="newval" placeholder="value" size="20"> <button id="setadd">Set</button></p></div>
+<div class="card"><h2>Wi-Fi</h2><p>Home network inky joins when its Wi-Fi mode is "home".</p>
+<p><input id="ssid" placeholder="network name"> <input id="wpass" type="password" placeholder="password"> <button id="wifibtn">Save</button></p></div>
+<div class="card"><h2>Clock</h2><p><button id="timebtn">Set inky's clock from this computer</button></p></div>
+<div class="card"><h2>Recovery</h2><p>
+<button data-post="/api/factory-restore" data-confirm="Delete every override in sys/ and web/ on the card?">Delete overrides</button>
+<button id="forget">Forget the pairing in this browser</button></p></div></section>
+</main>
+<footer id="foot" class="muted"></footer>
+<script src="console.js"></script>
+</body></html>

@@ -14,7 +14,7 @@ struct HttpReq {
   bool streamBody(const std::function<bool(const char*, size_t)>& sink);
   size_t pre = 0; std::string preBuf;   // body bytes that arrived with the headers
 };
-struct HttpRes { int status = 200; std::string type = "application/json", body; std::string fileToSend; };
+struct HttpRes { int status = 200; std::string type = "application/json", body; std::string fileToSend; std::string headers; };   // headers: extra "Name: value\r\n" lines
 class Httpd {
 public:
   using Handler = std::function<void(HttpReq&, HttpRes&)>;

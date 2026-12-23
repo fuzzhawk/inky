@@ -1,0 +1,8 @@
+# after the simulated firmware update: the new image runs on trial, a healthy minute confirms it
+eval sys.set("wifi_mode", "own"); return net.serve(true)
+expect sys.update().firmware.trial_boots == 1 and sys.update().firmware.running == "app1"
+expect sys.update().system.source == "package"
+wait 65000
+expect sys.update().firmware.trial_boots == -1
+expect-no-errors
+realwait-until 300000 fs.exists("test-done")

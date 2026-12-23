@@ -20,9 +20,13 @@
 #include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
 #include <esp_attr.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+#include <Preferences.h>
 #include <time.h>
 #include <sys/time.h>
 #include <deque>
+#include <vector>
 #include <mutex>
 #include <string.h>
 #ifndef INKY_BUILD
@@ -403,10 +407,103 @@ int httpGet(const std::string& url, std::string& out, size_t maxBytes) {
   }
   http.end(); return code;
 }
+int httpDownload(const std::string& url, const std::string& path, const std::function<bool(long, long)>& progress) {
+  WiFiClientSecure tls; tls.setInsecure();
+  WiFiClient plain; HTTPClient http; http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); http.setTimeout(20000);
+  http.setUserAgent("inky/3 (e-ink reader)");
+  bool ok = url.rfind("https", 0) == 0 ? http.begin(tls, url.c_str()) : http.begin(plain, url.c_str());
+  if (!ok) return -1;
+  int code = http.GET();
+  if (code != 200) { http.end(); return code; }
+  std::string tmp = path + ".part"; FILE* f = fopen(tmp.c_str(), "wb");
+  if (!f) { http.end(); LOGW("net", "cannot write %s", tmp.c_str()); return -2; }
+  WiFiClient* s = http.getStreamPtr(); long len = http.getSize(), got = 0; std::vector<uint8_t> buf(4096); uint8_t* b = buf.data(); uint32_t t = ::millis(); bool good = true;
+  while (http.connected() && (len < 0 || got < len) && ::millis() - t < 30000) {
+    size_t a = s->available(); if (!a) { delay(2); esp_task_wdt_reset(); continue; }
+    int n = s->readBytes(b, a > buf.size() ? buf.size() : a); if (n <= 0) continue;
+    if (fwrite(b, 1, n, f) != (size_t)n) { good = false; break; }
+    got += n; t = ::millis();
+    if (progress && !progress(got, len)) { good = false; break; }
+  }
+  fclose(f); http.end();
+  if (!good || (len >= 0 && got != len)) { ::remove(tmp.c_str()); LOGW("net", "download of %s stopped at %ld of %ld bytes", url.c_str(), got, len); return -3; }
+  ::remove(path.c_str()); if (::rename(tmp.c_str(), path.c_str()) != 0) return -2;
+  return code;
+}
+
+// ---- firmware updates. The trial lives in NVS ("inkyota"): trial=1 after a new image is installed, boots counts
+// starts that never reached "confirmed", prev names the slot to go back to. Independent of the bootloader's own
+// rollback, which the Arduino build may not enable; when it is enabled, confirming also cancels it.
+static esp_ota_handle_t g_ota = 0; static const esp_partition_t* g_otaPart = nullptr; static std::string g_otaNote;
+static std::string espErr(const char* what, esp_err_t e) { return std::string(what) + ": " + esp_err_to_name(e); }
+bool otaBegin(std::string* err) {
+  if (g_ota) { esp_ota_abort(g_ota); g_ota = 0; }
+  g_otaPart = esp_ota_get_next_update_partition(nullptr);
+  if (!g_otaPart) { *err = "this partition table has no spare firmware slot"; return false; }
+  esp_err_t e = esp_ota_begin(g_otaPart, OTA_WITH_SEQUENTIAL_WRITES, &g_ota);
+  if (e != ESP_OK) { g_ota = 0; *err = espErr("esp_ota_begin", e); return false; }
+  LOGI("ota", "writing new firmware into %s (%u KB slot)", g_otaPart->label, (unsigned)(g_otaPart->size / 1024));
+  return true;
+}
+bool otaWrite(const uint8_t* d, size_t n, std::string* err) {
+  if (!g_ota) { *err = "no firmware update in progress"; return false; }
+  esp_err_t e = esp_ota_write(g_ota, d, n); if (e != ESP_OK) { *err = espErr("esp_ota_write", e); return false; }
+  return true;
+}
+bool otaEnd(std::string* err) {
+  if (!g_ota) { *err = "no firmware update in progress"; return false; }
+  esp_err_t e = esp_ota_end(g_ota); g_ota = 0;
+  if (e == ESP_ERR_OTA_VALIDATE_FAILED) { *err = "the image failed its checksum: not a complete ESP32-S3 firmware"; return false; }
+  if (e != ESP_OK) { *err = espErr("esp_ota_end", e); return false; }
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  e = esp_ota_set_boot_partition(g_otaPart); if (e != ESP_OK) { *err = espErr("esp_ota_set_boot_partition", e); return false; }
+  Preferences p; p.begin("inkyota", false); p.putUChar("trial", 1); p.putUChar("boots", 0); p.putString("prev", run ? run->label : ""); p.end();
+  LOGI("ota", "new firmware in %s will start on trial at the next restart (previous: %s)", g_otaPart->label, run ? run->label : "?");
+  return true;
+}
+void otaAbort() { if (g_ota) esp_ota_abort(g_ota); g_ota = 0; }
+OtaInfo otaInfo() {
+  OtaInfo o; const esp_partition_t* run = esp_ota_get_running_partition(); const esp_partition_t* nx = esp_ota_get_next_update_partition(nullptr);
+  if (run) o.running = run->label;
+  if (nx) { o.spare = nx->label; o.spareSize = nx->size; esp_app_desc_t d; o.spareValid = esp_ota_get_partition_description(nx, &d) == ESP_OK; }
+  Preferences p; p.begin("inkyota", true); if (p.getUChar("trial", 0)) o.trialBoots = p.getUChar("boots", 0); p.end();
+  o.note = g_otaNote; return o;
+}
+void otaBootCheck() {
+  Preferences p; if (!p.begin("inkyota", false)) return;
+  g_otaNote = p.getString("note", "").c_str(); if (!g_otaNote.empty()) { LOGW("ota", "%s", g_otaNote.c_str()); p.remove("note"); }
+  if (p.getUChar("trial", 0)) {
+    uint8_t b = p.getUChar("boots", 0); if (resetKind() != ResetKind::DeepSleepWake) b++;
+    p.putUChar("boots", b);
+    if (b > 3) {
+      String prev = p.getString("prev", "");
+      const esp_partition_t* pp = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, prev.c_str());
+      p.putUChar("trial", 0); p.putString("note", "the new firmware never got going after 3 starts: inky went back to the previous firmware");
+      p.end();
+      if (pp && esp_ota_set_boot_partition(pp) == ESP_OK) { LOGE("ota", "firmware trial failed 3 times: going back to %s", prev.c_str()); logx::flush(); esp_restart(); }
+      LOGE("ota", "firmware trial failed but the previous slot %s can't be booted", prev.c_str()); return;
+    }
+    LOGW("ota", "new firmware on trial: start %u of 3 (confirmed after a minute of running)", b);
+  }
+  p.end();
+}
+void otaConfirm() {
+  Preferences p; p.begin("inkyota", false); bool t = p.getUChar("trial", 0); if (t) { p.putUChar("trial", 0); p.putUChar("boots", 0); } p.end();
+  esp_ota_mark_app_valid_cancel_rollback();
+  if (t) LOGI("ota", "new firmware confirmed: it keeps running from now on");
+}
+bool otaRollback(std::string* err) {
+  const esp_partition_t* nx = esp_ota_get_next_update_partition(nullptr); esp_app_desc_t d;
+  if (!nx || esp_ota_get_partition_description(nx, &d) != ESP_OK) { *err = "the other firmware slot holds no firmware"; return false; }
+  esp_err_t e = esp_ota_set_boot_partition(nx); if (e != ESP_OK) { *err = espErr("esp_ota_set_boot_partition", e); return false; }
+  Preferences p; p.begin("inkyota", false); p.putUChar("trial", 0); p.end();
+  LOGW("ota", "going back to the firmware in %s (%s) at the next restart", nx->label, d.version); return true;
+}
 void prepareThread(size_t stack, int core) { esp_pthread_cfg_t c = esp_pthread_get_default_config(); c.stack_size = stack; c.pin_to_core = core; c.prio = 5; c.inherit_cfg = false; esp_pthread_set_cfg(&c); }
 void serialWrite(const char* s) { if (Serial) Serial.print(s); }
 bool serialHost() { return (bool)Serial; }
 size_t freeHeap() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
 size_t freePsram() { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
 }
+extern "C" bool verifyRollbackLater() { return true; }   // confirmed by hal::otaConfirm, not at start-up
 #endif

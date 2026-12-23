@@ -30,6 +30,7 @@ function M.new()
     local _, h = gfx.text(lines, 40, y, {font = "body", width = ui.W - 80}); y = y + h + 30
     gfx.text("Address", 40, y, {font = "small"}); gfx.text(st.ip, 40, y + 20, {font = "term_lg"})
     gfx.text("Pairing code", 280, y, {font = "small"}); gfx.text(st.code, 280, y + 20, {font = "term_lg"})
+    gfx.text("Web console: open http://" .. st.ip .. "/ in a browser on the same network.", 40, y + 66, {font = "small", width = ui.W - 80})
     local by = ui.H - 100
     if st.ssid ~= "" then
       by = by - 66

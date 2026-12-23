@@ -16,6 +16,12 @@ tail -n 40 tour.txt
 if [ $rc -ne 0 ]; then echo "simulator tour FAILED (exit $rc); see sim.log"; tail -n 60 sim.log; exit 1; fi
 # errors other than the deliberate ones in the Fault injection group fail the run
 if grep -E "\] E " sim.log | grep -vE "card faults\.[0-9]" ; then echo "unexpected errors in sim.log"; exit 1; fi
+# over-the-air updates: system packages, trial and rollback, the web console, firmware images
+set +e
+"$here/test/update.sh" "$here/build/inky_sim" "$out/update" > "$out/update.txt" 2>&1; rc=$?
+set -e
+grep -E "^(ok|FAIL)|failure" "$out/update.txt" | tail -n 60
+if [ $rc -ne 0 ]; then echo "update test FAILED"; exit 1; fi
 if [ -n "${DECKS:-}" ]; then
   python3 "$here/../../tools/decktour.py" "$here/build/inky_sim" "$out/decks" $(ls -d "$DECKS"/*/ | grep -v "/test/$")
   cd "$out/decks"

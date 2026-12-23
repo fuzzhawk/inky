@@ -1,5 +1,6 @@
 // The Lua API: gfx, screen, image, font, fs, json, log, sys, net, book. Documented in docs/LUA_API.md.
 #include "vm.h"
+#include "version.h"
 #include "runtime.h"
 #include "canvas.h"
 #include "font.h"
@@ -9,6 +10,13 @@
 #include "settings.h"
 #include "book.h"
 #include "httpd.h"
+#include "update.h"
+#include "sha256.h"
+#include "zip.h"
+#include <thread>
+#include <mutex>
+#include <memory>
+#include <map>
 #include "../hal/hal.h"
 #include <string.h>
 #include <stdlib.h>
@@ -21,10 +29,6 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-#ifndef INKY_BUILD
-#define INKY_BUILD ""
-#endif
-#define INKY_VERSION "2.0.0"
 
 namespace {
 // ---------------------------------------------------------------- helpers
@@ -179,6 +183,27 @@ int g_imageinfo(lua_State* L) {
   if (!im) { lua_pushnil(L); lua_pushstring(L, err.c_str()); return 2; }
   lua_pushinteger(L, im->w); lua_pushinteger(L, im->h); lua_pushinteger(L, im->bpp); return 3;
 }
+int g_save(lua_State* L) {   // gfx.save(path [, bpp 1|2|8 [, x, y, w, h]]) -> ok: the target (screen or canvas) as an .ib image
+  std::string p = pathArg(L, 1); int bpp = OI(L, 2, 1); Canvas& c = T();
+  if (bpp != 1 && bpp != 2 && bpp != 8) return luaL_error(L, "gfx.save: bpp must be 1, 2 or 8");
+  int x0 = OI(L, 3, 0), y0 = OI(L, 4, 0), w = OI(L, 5, c.width() - x0), h = OI(L, 6, c.height() - y0);
+  x0 = std::max(0, x0); y0 = std::max(0, y0); w = std::min(w, c.width() - x0); h = std::min(h, c.height() - y0);
+  if (w <= 0 || h <= 0) return luaL_error(L, "gfx.save: empty area");
+  int row = (w * bpp + 7) / 8; std::string o = "IMG1"; o.resize(12 + (size_t)row * h, '\0');
+  o[4] = (char)(w & 255); o[5] = (char)(w >> 8); o[6] = (char)(h & 255); o[7] = (char)(h >> 8); o[8] = (char)bpp;
+  uint8_t* out = (uint8_t*)&o[12]; const uint8_t* src = c.data();
+  for (int y = 0; y < h; y++) {
+    uint8_t* r = out + (size_t)y * row; const uint8_t* s = src + (size_t)(y0 + y) * c.width() + x0;
+    for (int x = 0; x < w; x++) {
+      uint8_t v = s[x];
+      if (bpp == 8) r[x] = v;
+      else if (bpp == 2) r[x >> 2] |= (uint8_t)((v >> 6) << (6 - 2 * (x & 3)));
+      else if (v < 128) r[x >> 3] |= (uint8_t)(0x80 >> (x & 7));
+    }
+  }
+  uint32_t t0 = hal::cpuMs(); bool ok = vfs::write(p, o); vm::nativeTime(hal::cpuMs() - t0);
+  lua_pushboolean(L, ok); return 1;
+}
 int g_canvas(lua_State* L) {
   int w = I(L, 1), h = I(L, 2);
   if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return luaL_error(L, "canvas size %dx%d out of range", w, h);
@@ -249,9 +274,29 @@ int f_list(lua_State* L) {
     lua_pushboolean(L, v[i].dir); lua_setfield(L, -2, "dir");
     lua_pushinteger(L, v[i].size); lua_setfield(L, -2, "size");
     lua_pushboolean(L, v[i].factory); lua_setfield(L, -2, "factory");
+    lua_pushinteger(L, v[i].layer); lua_setfield(L, -2, "layer");
     lua_rawseti(L, -2, (lua_Integer)i + 1);
   }
   return 1;
+}
+int f_sha256(lua_State* L) {   // fs.sha256(path) -> hex digest, or nil
+  std::string p = pathArg(L, 1), at = vfs::locate(p); uint32_t t0 = hal::cpuMs(); std::string h;
+  if (!at.empty()) h = sha256File(at); else { std::string d; if (vfs::read(p, d)) { Sha256 s; s.update(d.data(), d.size()); h = s.hex(); } }
+  vm::nativeTime(hal::cpuMs() - t0);
+  if (h.empty()) lua_pushnil(L); else lua_pushstring(L, h.c_str()); return 1;
+}
+int f_unzip(lua_State* L) {    // fs.unzip(zip, dir) -> files written, or nil, error
+  std::string z = pathArg(L, 1), d = pathArg(L, 2), at = vfs::locate(z);
+  Zip zip; if (at.empty() || !zip.open(at)) { lua_pushnil(L); lua_pushstring(L, "cannot open the zip"); return 2; }
+  uint32_t t0 = hal::cpuMs(); int n = 0;
+  for (auto& e : zip.entries()) {
+    if (e.name.empty() || e.name.back() == '/') continue;
+    std::string rel = d.empty() ? e.name : d + "/" + e.name, data;
+    if (!vfs::valid(rel)) continue;
+    if (!zip.read(e.name, data) || !vfs::write(rel, data)) { vm::nativeTime(hal::cpuMs() - t0); lua_pushnil(L); lua_pushfstring(L, "cannot unpack %s", e.name.c_str()); return 2; }
+    n++; hal::feedWatchdog();
+  }
+  vm::nativeTime(hal::cpuMs() - t0); lua_pushinteger(L, n); return 1;
 }
 int f_exists(lua_State* L) { lua_pushboolean(L, vfs::exists(pathArg(L, 1))); return 1; }
 int f_isdir(lua_State* L) { lua_pushboolean(L, vfs::isDir(pathArg(L, 1))); return 1; }
@@ -466,6 +511,30 @@ int y_stats(lua_State* L) {
   lua_pushinteger(L, hal::persist().bootCount); lua_setfield(L, -2, "boots");
   return 1;
 }
+int y_api(lua_State* L) { lua_pushinteger(L, INKY_API); lua_pushstring(L, INKY_VARIANT); return 2; }
+int pushJson(lua_State* L, const std::string& text) {
+  lua_getglobal(L, "json"); lua_getfield(L, -1, "decode"); lua_remove(L, -2); lua_pushlstring(L, text.data(), text.size()); lua_call(L, 1, 1); return 1;
+}
+int y_update(lua_State* L) { return pushJson(L, upd::statusJson()); }   // sys.update() -> the update status (as GET /api/update)
+int y_install(lua_State* L) {   // sys.install(zipPath [, keepOverrides]) -> ok, message. Reload (sys.reload) to start it.
+  std::string p = pathArg(L, 1), at = vfs::locate(p), msg;
+  if (at.empty()) { lua_pushboolean(L, 0); lua_pushstring(L, "no such file on the SD card"); return 2; }
+  uint32_t t0 = hal::cpuMs(); bool ok = upd::install(at, OB(L, 2, false), &msg); vm::nativeTime(hal::cpuMs() - t0);
+  lua_pushboolean(L, ok); lua_pushstring(L, msg.c_str()); return 2;
+}
+int y_flash(lua_State* L) {     // sys.flash(binPath [, sha256]) -> ok, error. On success inky restarts into it shortly.
+  std::string p = pathArg(L, 1), at = vfs::locate(p), err;
+  if (at.empty()) { lua_pushboolean(L, 0); lua_pushstring(L, "no such file on the SD card"); return 2; }
+  uint32_t t0 = hal::cpuMs(); bool ok = upd::flashFile(at, luaL_optstring(L, 2, ""), false, &err); vm::nativeTime(hal::cpuMs() - t0);
+  if (ok) rt::restartSoon("New firmware installed. It runs on trial: if it doesn't work, inky goes back to the old one by itself.");
+  lua_pushboolean(L, ok); if (ok) lua_pushnil(L); else lua_pushstring(L, err.c_str()); return 2;
+}
+int y_rollback(lua_State* L) {  // sys.rollback("system" | "factory" | "firmware") -> ok, message
+  std::string w = luaL_optstring(L, 1, "system"), msg;
+  if (w == "firmware") { bool ok = hal::otaRollback(&msg); if (ok) rt::restartSoon("Going back to the previous firmware."); lua_pushboolean(L, ok); lua_pushstring(L, ok ? "restarting" : msg.c_str()); return 2; }
+  if (w == "factory") { upd::useFactory(); msg = "using the firmware's own system"; } else upd::rollback(&msg);
+  rt::requestReload(); lua_pushboolean(L, 1); lua_pushstring(L, msg.c_str()); return 2;
+}
 int y_fault(lua_State* L) { return luaL_error(L, "%s", luaL_optstring(L, 1, "deliberate fault (sys.fault)")); }
 
 // ---------------------------------------------------------------- net
@@ -491,6 +560,40 @@ int n_get(lua_State* L) {   // net.get(url [, maxBytes]) -> body, status  (block
   uint32_t t0 = hal::cpuMs(); int st = hal::httpGet(url, out, mx); vm::nativeTime(hal::cpuMs() - t0);
   if (st <= 0) { lua_pushnil(L); lua_pushinteger(L, st); return 2; }
   lua_pushlstring(L, out.data(), out.size()); lua_pushinteger(L, st); return 2;
+}
+
+// net.fetch(url, path [, sha256]) -> job id: downloads in the background into path (SD card). net.job(id) ->
+// {state = "running"|"done"|"error", got, total, code, error, sha256}. A finished job is forgotten after it is read.
+struct Fetch { std::mutex mu; std::string state = "running", error, sha; long got = 0, total = -1; int code = 0; };
+std::map<int, std::shared_ptr<Fetch>> g_fetches; int g_fetchSeq = 0;
+int n_fetch(lua_State* L) {
+  std::string url = luaL_checkstring(L, 1), p = pathArg(L, 2), want = luaL_optstring(L, 3, "");
+  if (!hal::sdMounted()) return luaL_error(L, "net.fetch: no SD card");
+  int running = 0; for (auto& kv : g_fetches) { std::lock_guard<std::mutex> l(kv.second->mu); if (kv.second->state == "running") running++; }
+  if (running >= 2) return luaL_error(L, "net.fetch: two downloads are already running");
+  auto f = std::make_shared<Fetch>(); int id = ++g_fetchSeq; g_fetches[id] = f;
+  std::string a = vfs::abs(p); vfsMkdirs(a.substr(0, a.rfind('/')));
+  hal::prepareThread(16 * 1024, 0);
+  std::thread([f, url, a, want] {
+    int code = hal::httpDownload(url, a, [f](long got, long total) { std::lock_guard<std::mutex> l(f->mu); f->got = got; f->total = total; return true; });
+    std::string err, sha;
+    if (code == 200) { long n = 0; sha = sha256File(a, &n); if (!want.empty() && sha != want) { err = "checksum mismatch: the download is damaged"; remove(a.c_str()); } }
+    else err = code > 0 ? "the server answered " + std::to_string(code) : "network error (" + std::to_string(code) + ")";
+    std::lock_guard<std::mutex> l(f->mu); f->code = code; f->sha = sha; f->error = err; f->state = err.empty() ? "done" : "error";
+  }).detach();
+  lua_pushinteger(L, id); return 1;
+}
+int n_job(lua_State* L) {
+  int id = (int)luaL_checkinteger(L, 1); auto it = g_fetches.find(id);
+  if (it == g_fetches.end()) { lua_pushnil(L); return 1; }
+  auto f = it->second; std::lock_guard<std::mutex> l(f->mu);
+  lua_createtable(L, 0, 6);
+  lua_pushstring(L, f->state.c_str()); lua_setfield(L, -2, "state"); lua_pushinteger(L, f->got); lua_setfield(L, -2, "got");
+  lua_pushinteger(L, f->total); lua_setfield(L, -2, "total"); lua_pushinteger(L, f->code); lua_setfield(L, -2, "code");
+  if (!f->error.empty()) { lua_pushstring(L, f->error.c_str()); lua_setfield(L, -2, "error"); }
+  if (!f->sha.empty()) { lua_pushstring(L, f->sha.c_str()); lua_setfield(L, -2, "sha256"); }
+  if (f->state != "running") g_fetches.erase(it);
+  return 1;
 }
 
 // ---------------------------------------------------------------- book
@@ -541,7 +644,7 @@ void apiRegister(lua_State* L) {
     {"size", g_size}, {"clear", g_clear}, {"fill", g_fill}, {"rect", g_rect}, {"rrect", g_rrect}, {"line", g_line}, {"circle", g_circle},
     {"ellipse", g_ellipse}, {"poly", g_poly}, {"pixel", g_pixel}, {"get", g_get}, {"pattern", g_pattern}, {"invert", g_invert},
     {"dither", g_dither}, {"clip", g_clip}, {"text", g_text}, {"measure", g_measure}, {"wrap", g_wrap}, {"font", g_font},
-    {"image", g_image}, {"imageinfo", g_imageinfo}, {"canvas", g_canvas}, {"target", g_settarget}, {"blit", g_blit}, {nullptr, nullptr}};
+    {"image", g_image}, {"imageinfo", g_imageinfo}, {"canvas", g_canvas}, {"target", g_settarget}, {"blit", g_blit}, {"save", g_save}, {nullptr, nullptr}};
   lib(L, "gfx", gfx);
   lua_getglobal(L, "gfx");
   lua_pushinteger(L, 0); lua_setfield(L, -2, "BLACK"); lua_pushinteger(L, 85); lua_setfield(L, -2, "DARK");
@@ -551,7 +654,7 @@ void apiRegister(lua_State* L) {
   static const luaL_Reg screen[] = {{"show", s_show}, {"stats", s_stats}, {nullptr, nullptr}};
   lib(L, "screen", screen);
   static const luaL_Reg fs[] = {{"read", f_read}, {"write", f_write}, {"append", f_append}, {"list", f_list}, {"exists", f_exists}, {"isdir", f_isdir},
-    {"size", f_size}, {"remove", f_remove}, {"mkdir", f_mkdir}, {"rename", f_rename}, {"onsd", f_onsd}, {nullptr, nullptr}};
+    {"size", f_size}, {"remove", f_remove}, {"mkdir", f_mkdir}, {"rename", f_rename}, {"onsd", f_onsd}, {"sha256", f_sha256}, {"unzip", f_unzip}, {nullptr, nullptr}};
   lib(L, "fs", fs);
   static const luaL_Reg json[] = {{"decode", j_decode}, {"encode", j_encode}, {nullptr, nullptr}};
   lib(L, "json", json);
@@ -560,9 +663,10 @@ void apiRegister(lua_State* L) {
   lib(L, "log", lg);
   static const luaL_Reg sys[] = {{"millis", y_millis}, {"time", y_time}, {"date", y_date}, {"battery", y_battery}, {"light", y_light},
     {"sleep", y_sleep}, {"reload", y_reload}, {"restart", y_restart}, {"safemode", y_safemode}, {"mem", y_mem}, {"budget", y_budget},
-    {"version", y_version}, {"get", y_get}, {"set", y_set}, {"idle", y_idle}, {"stats", y_stats}, {"fault", y_fault}, {nullptr, nullptr}};
+    {"version", y_version}, {"get", y_get}, {"set", y_set}, {"idle", y_idle}, {"stats", y_stats}, {"fault", y_fault},
+    {"api", y_api}, {"update", y_update}, {"install", y_install}, {"flash", y_flash}, {"rollback", y_rollback}, {nullptr, nullptr}};
   lib(L, "sys", sys);
-  static const luaL_Reg net[] = {{"status", n_status}, {"serve", n_serve}, {"wifi", n_wifi}, {"get", n_get}, {nullptr, nullptr}};
+  static const luaL_Reg net[] = {{"status", n_status}, {"serve", n_serve}, {"wifi", n_wifi}, {"get", n_get}, {"fetch", n_fetch}, {"job", n_job}, {nullptr, nullptr}};
   lib(L, "net", net);
   static const luaL_Reg book[] = {{"open", b_open}, {nullptr, nullptr}};
   lib(L, "book", book);
