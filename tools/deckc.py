@@ -431,6 +431,12 @@ def build(path, out, check=False, log=print):
     deck["build"] = h.hexdigest()[:12]
     with open(os.path.join(outdir, "deck.json"), "w", encoding="utf-8") as f:
         json.dump(deck, f, ensure_ascii=False, separators=(",", ":"))
+    # meta.json: what inky's home page needs, so it never has to decode every deck.json (some are ~200 KB)
+    meta = {k: deck[k] for k in ("title", "subtitle", "style", "mark", "order", "week", "description", "build") if k in deck}
+    meta["groups"] = len(deck["stacks"]); meta["cards"] = sum(len(s["cards"]) for s in deck["stacks"])
+    meta["sids"] = [s.get("id") or f"s{i + 1}" for i, s in enumerate(deck["stacks"])]
+    with open(os.path.join(outdir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, separators=(",", ":"))
     n = sum(len(s["cards"]) for s in deck["stacks"])
     log(f"{did}: {len(deck['stacks'])} groups, {n} cards -> {outdir}")
     return did, deck

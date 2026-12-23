@@ -14,7 +14,7 @@ function M.new()
   function s:enter(resumed)
     self.decks = decks.list(true)
     self.books = require("library").recent(2)
-    for _, d in ipairs(self.decks) do d.unseen = decks.unseen(d) end
+    -- unread counts are worked out in draw, only for the decks on the page shown (each reads a progress file)
     if resumed then app.redraw("full") end
   end
 
@@ -80,6 +80,7 @@ function M.new()
     if #list == 0 then gfx.text("No decks found. Sync from the phone app.", 34, y, {font = "body_i", width = W - 68}) end
     for i = (self.deckPage - 1) * fit + 1, math.min(#list, self.deckPage * fit) do
       local dk = list[i]
+      if dk.unseen == nil then dk.unseen = decks.unseen(dk) end
       local st = ui.style(dk.style)
       gfx.text(dk.mark or st.mark, 34, y + 6, {font = "symbols"})
       gfx.text(dk.title, 76, y, {font = st.heading, width = W - 150, lines = 1})
