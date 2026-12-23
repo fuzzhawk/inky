@@ -126,6 +126,7 @@ Rules:
 | `mark` | one symbol shown before the deck name, from the device's symbol set (☾ ☼ ⌁ ❦ ☉ ♄ ☿ ✠ ✵ ☸ ☘ ⚙ …; the full list is `SYMBOLS` in `tools/mkfont.py`). Anything else shows as `?`. |
 | `order` | sorting on the home page; lower comes first (default 50). |
 | `week` | e.g. `2026-W51`, shown with the deck. |
+| `shelf` | which shelf of the deck browser the deck goes on (a name from `firmware/lua/sys/data/shelves.json`, e.g. `Mythology`). Without it, the shelf is chosen from the start of `week` (`mythology…`, `after dark`, `grimoire`, `issue…`); anything else goes on *More*. |
 | `colophon` | a line shown on the deck's final page. |
 
 **Group** (after `## Title`)

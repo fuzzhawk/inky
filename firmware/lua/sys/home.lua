@@ -9,12 +9,22 @@ local function epigraph(day)
 end
 
 function M.new()
-  local s = { name = "home", refresh = "auto", focus = 1, deckPage = 1 }
+  local s = { name = "home", refresh = "auto", focus = 1 }
 
   function s:enter(resumed)
     self.decks = decks.list(true)
+    self.shelves = decks.shelves(self.decks)
+    self.continue, self.continueAt = nil, nil
+    local byId = {}; for _, d in ipairs(self.decks) do byId[d.id] = d end
+    for _, id in ipairs(decks.recent()) do
+      if byId[id] then
+        local d, p = byId[id], decks.progress(id)
+        self.continue = d
+        self.continueAt = "group " .. ui.clamp(p.s, 1, math.max(1, #d.sids)) .. " of " .. #d.sids
+        break
+      end
+    end
     self.books = require("library").recent(2)
-    -- unread counts are worked out in draw, only for the decks on the page shown (each reads a progress file)
     if resumed then app.redraw("full") end
   end
 
@@ -67,33 +77,36 @@ function M.new()
     gfx.text("all books \u{203A}", W - 24, y, {font = "body_i", align = "right", width = 0})
     item("library", nil, W - 160, y - 4, 136, 30); y = y + 40
 
-    -- Decks
+    -- Decks: the one you were reading, then a tile per shelf (the full list is in browse.lua)
     ui.divider(y + 12, "\u{2726}", 24, W - 48)
     gfx.fill(W // 2 - 60, y, 120, 26, 255)
     gfx.text("DECKS", 0, y + 1, {font = "fell_sc", align = "center", width = W})
     y = y + 44
-    local rowH = 74
-    local fit = math.max(1, (ui.H - 70 - y) // rowH)
-    local list = self.decks
-    local pages = math.max(1, math.ceil(#list / fit))
-    self.deckPage = ui.clamp(self.deckPage, 1, pages)
-    if #list == 0 then gfx.text("No decks found. Sync from the phone app.", 34, y, {font = "body_i", width = W - 68}) end
-    for i = (self.deckPage - 1) * fit + 1, math.min(#list, self.deckPage * fit) do
-      local dk = list[i]
-      if dk.unseen == nil then dk.unseen = decks.unseen(dk) end
-      local st = ui.style(dk.style)
-      gfx.text(dk.mark or st.mark, 34, y + 6, {font = "symbols"})
-      gfx.text(dk.title, 76, y, {font = st.heading, width = W - 150, lines = 1})
-      local sub = (dk.subtitle and (dk.subtitle .. " \u{00B7} ") or "") .. (dk.week and (dk.week .. " \u{00B7} ") or "") .. dk.groups .. " groups"
-      if dk.unseen and dk.unseen > 0 then sub = sub .. " \u{00B7} " .. dk.unseen .. " unread" end
-      gfx.text(sub, 76, y + 36, {font = "small", width = W - 150, lines = 1})
-      if dk.unseen and dk.unseen > 0 then gfx.circle(W - 40, y + 24, 6, 0, true) end
-      item("deck", dk, 30, y - 4, W - 60, rowH - 8)
-      y = y + rowH
+    if #self.decks == 0 then
+      gfx.text("No decks found. Sync from the phone app.", 34, y, {font = "body_i", width = W - 68}); y = y + 40
     end
-    if pages > 1 then
-      ui.dots(pages, self.deckPage, W // 2, ui.H - 76)
-      ui.target(0, ui.H - 96, W // 2, 40, "deckprev"); ui.target(W // 2, ui.H - 96, W // 2, 40, "decknext")
+    local last = self.continue
+    if last then
+      local st = ui.style(last.style)
+      gfx.text(last.mark or st.mark or "\u{2726}", 34, y + 6, {font = "symbols"})
+      gfx.text(last.title, 76, y, {font = "fell_sc", width = W - 150, lines = 1})
+      gfx.text("continue \u{00B7} " .. (self.continueAt or ""), 76, y + 34, {font = "small", width = W - 150, lines = 1})
+      gfx.text("\u{203A}", W - 34, y + 10, {font = "fell_title", align = "right", width = 0})
+      item("deck", last, 30, y - 4, W - 60, 62)
+      y = y + 70
+    end
+    local cols, gap = 2, 12
+    local tw, th = (W - 60 - gap) // cols, 66
+    for i, sh in ipairs(self.shelves) do
+      local x = 30 + ((i - 1) % cols) * (tw + gap)
+      if y + th > ui.H - 60 then break end
+      gfx.rect(x, y, tw, th, 0, 1)
+      gfx.text(sh.mark, x + 10, y + 18, {font = "symbols"})
+      local name = gfx.measure(sh.name, {font = "fell_sc"}) <= tw - 52 and sh.name or sh.short
+      gfx.text(name, x + 46, y + 6, {font = "fell_sc", width = tw - 52, lines = 1})
+      gfx.text(#sh.decks .. (#sh.decks == 1 and " deck" or " decks"), x + 46, y + 40, {font = "small", width = tw - 52, lines = 1})
+      item("shelf", sh.name, x, y, tw, th)
+      if i % cols == 0 or i == #self.shelves then y = y + th + gap end
     end
 
     -- footer
@@ -114,8 +127,7 @@ function M.new()
     elseif id == "settings" then app.push(require("settings").new())
     elseif id == "phone" then app.push(require("phone").new())
     elseif id == "log" then app.push(require("logview").new())
-    elseif id == "deckprev" then self.deckPage = self.deckPage - 1; app.redraw()
-    elseif id == "decknext" then self.deckPage = self.deckPage + 1; app.redraw() end
+    elseif id == "shelf" then app.push(require("browse").new(data)) end
   end
 
   function s:event(e)
@@ -126,8 +138,8 @@ function M.new()
       if e.name == "next" then self.focus = self.focus % #self.items + 1; app.redraw("fast") return true
       elseif e.name == "prev" then self.focus = (self.focus - 2) % #self.items + 1; app.redraw("fast") return true
       elseif e.name == "home" and e.type == "button" then local it = self.items[self.focus]; if it then self:open(it.id, it.data) end return true end
-    elseif e.type == "swipe" and (e.name == "left" or e.name == "right") then
-      self.deckPage = self.deckPage + (e.name == "left" and 1 or -1); app.redraw() return true
+    elseif e.type == "swipe" and e.name == "left" then
+      app.push(require("browse").new()) return true
     end
   end
   return s

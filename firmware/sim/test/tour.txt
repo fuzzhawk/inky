@@ -3,7 +3,15 @@
 wait 500
 shot 00-home.png
 expect-running
-tap 240 452
+# home shows a tile per shelf; the test deck is on the More shelf, in the deck browser
+eval local ui=require("ui"); local x,y=ui.find("shelf","More"); if not x then error("no More shelf") end; require("app").top():event({type="tap",x=x+5,y=y+5}); return "shelf More"
+wait 300
+shot 00-browse.png
+eval local ui=require("ui"); local x,y=ui.find("deck"); if not x then error("no deck in the browser") end; require("app").top():event({type="tap",x=x+5,y=y+5}); return "open test deck"
+wait 300
+eval local a=require("app"); if a.top().name ~= "deck test" then error("browser opened " .. a.top().name) end; return "deck test open"
+# the rest of the tour expects the deck at stack[2]: go home and open it from there
+eval local a=require("app"); a.home(); for _,dk in ipairs(a.stack[1].decks) do if dk.id=="test" then a.push(require("deckview").new(dk)) end end; return "reopen"
 wait 300
 shot 01-deck-first.png
 # buttons: next/prev step pages, cards and groups

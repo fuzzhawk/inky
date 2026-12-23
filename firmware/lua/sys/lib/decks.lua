@@ -21,7 +21,7 @@ local index, known
 local function summarise(d)
   local groups, cards, sids = 0, 0, {}
   for si, st in ipairs(d.stacks or {}) do groups = groups + 1; cards = cards + #(st.cards or {}); sids[#sids + 1] = st.id or ("s" .. si) end
-  return { title = d.title, subtitle = d.subtitle, style = d.style, mark = d.mark, order = d.order, week = d.week,
+  return { title = d.title, subtitle = d.subtitle, style = d.style, mark = d.mark, order = d.order, week = d.week, shelf = d.shelf,
     description = d.description, build = d.build, groups = groups, cards = cards, sids = sids }
 end
 function decks.list(refresh)
@@ -51,7 +51,7 @@ function decks.list(refresh)
         if m then
           index[#index + 1] = { id = e.name, dir = dir, title = m.title or e.name, subtitle = m.subtitle,
             style = m.style or "classic", mark = m.mark, order = m.order or 50, groups = m.groups or 0, cards = m.cards or 0,
-            sids = m.sids or {}, week = m.week, factory = e.factory, description = m.description }
+            sids = m.sids or {}, week = m.week, shelf = m.shelf, factory = e.factory, description = m.description }
         end
       end
     end
@@ -61,6 +61,49 @@ function decks.list(refresh)
   if parsed > 0 then log.info("decks: indexed " .. parsed .. " deck(s) from deck.json in " .. (sys.millis() - t0) .. " ms") end
   table.sort(index, function(a, b) if a.order ~= b.order then return a.order < b.order end return a.title < b.title end)
   return index
+end
+
+-- shelves: sys/data/shelves.json (an SD copy overrides it) groups decks by their `shelf:` field, or else by the
+-- start of their `week:` field; a shelf with no patterns takes the rest. Empty shelves are left out.
+local shelfDefs
+function decks.shelves(list)
+  if not shelfDefs then
+    shelfDefs = readJson("sys/data/shelves.json")
+    if type(shelfDefs) ~= "table" or #shelfDefs == 0 then shelfDefs = {{name = "Decks", match = {}}} end
+  end
+  local out, byName, rest = {}, {}, nil
+  for i, def in ipairs(shelfDefs) do
+    out[i] = {name = def.name or ("Shelf " .. i), short = def.short or def.name, mark = def.mark or "\u{2726}",
+      blurb = def.blurb, match = def.match or {}, decks = {}}
+    byName[out[i].name:lower()] = out[i]
+    if #out[i].match == 0 and not rest then rest = out[i] end
+  end
+  rest = rest or out[#out]
+  for _, d in ipairs(list or decks.list()) do
+    local sh = d.shelf and byName[tostring(d.shelf):lower()]
+    if not sh then
+      local w = tostring(d.week or ""):lower()
+      for _, o in ipairs(out) do
+        for _, pat in ipairs(o.match) do if w:sub(1, #pat) == pat:lower() then sh = o break end end
+        if sh then break end
+      end
+    end
+    local t = (sh or rest).decks; t[#t + 1] = d
+  end
+  local shown = {}
+  for _, o in ipairs(out) do if #o.decks > 0 then shown[#shown + 1] = o end end
+  return shown
+end
+
+-- recently opened decks, newest first: state/recent.json = { ids = {...} }
+function decks.recent()
+  local r = readJson("state/recent.json")
+  return type(r) == "table" and type(r.ids) == "table" and r.ids or {}
+end
+function decks.touch(id)
+  local ids = {id}
+  for _, x in ipairs(decks.recent()) do if x ~= id and #ids < 10 then ids[#ids + 1] = x end end
+  decks.writeJson("state/recent.json", {ids = ids})
 end
 
 function decks.load(info)
